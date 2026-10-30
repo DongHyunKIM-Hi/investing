@@ -40,7 +40,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/consult.py` — 상담 시작(스냅샷, 매도면 보유 현황·살 때 계획. 같은 날 같은 종목·방향의 판정 전 상담이 있으면 그걸 이어감) → 대화/폼 기록 → `judge`(같은 쪽 과거 결정과 비교, 판정 결과를 verdict_detail에 고정)
 - `app/routers/` + `app/templates/` — FastAPI + Jinja2 + HTMX (JS 프론트엔드 없음). `/trades/{id}` 결정 상세(체결·결과·태그 수정), `trades/_fills.html`은 판정 화면과 상세 화면이 함께 씀. `/trades/export.csv` 결정 전체 내보내기. HTTPException·500은 `error.html`로 렌더
 - `app/services/llm/prompts/` — 상담 지침. 화면이 첫 질문("왜 사려고/팔려고 하세요?")을 고정 멘트로 먼저 보여주므로(`consult/_messages.html`) 프롬프트는 그 답부터 받는 전제. 사용자가 한 번에 다 말하면 첫 턴에 기록, 권유·전망 금지, 어긋남은 숫자로 한 번만 짚기
-- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — pg_dump → `data/backups/` 30개 보관, `scripts/restore.sh <덤프> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로
+- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — pg_dump → `data/backups/` 30개 보관, `scripts/restore.sh <덤프> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
 
 ## 규칙
 - 계산 로직은 DB 없는 순수 함수로 두고 `tests/`에서 단위 테스트
@@ -75,7 +75,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 증권사 프리셋은 `generic`만 있음 — 토스증권 내보내기 형식은 공개 자료로 확인 못 함. 실제 파일을 받으면 `presets.py`에 추가 (그 전까지는 헤더 추측 + 컬럼 맞추기 화면으로 가져옴)
 - 대화형 상담은 가짜 LLM으로만 흐름 검증됨 (실제 API 키로 프롬프트 품질 미검증 — 2026-10-28 기준 `.env`의 키 값이 비어 있음)
 - 유사도 가중치·척도(`similarity.py` 상수)와 판정 임계값(`verdict.py` `RECOMMEND_P`·`AGAINST_P`·`AGAINST_MEDIAN`·`PRIOR`)은 직관값 — `scripts/tune.py [buy|sell] [grid|rules]`로 비교해 조정. 페르소나 데모(매수 190건 확정)에서는 가중치·임계값·K·사전분포 어느 변형도 Brier 0.258 안팎, 추천-비추천 승률 차 ±5%로 동전 던지기와 구분 안 됨. 반면 리포트의 집단 통계(이유별 37~54%, 52주 고점 근처 63%, 계획 어김 0%)는 갈리므로, 표본이 적을 때는 유사 Top-K보다 패턴(집단) 쪽이 안정적. 매도는 '이유 중심' 가중치에서 spread +27%지만 추천 3건뿐
-- 매도 판정 기준(판 뒤 20일 안 오르면 잘 판 것)과 매도 점검 임계값(5일 -15% 급락, 익절 +5% 미만)은 직관값. 데모 데이터 백테스트에서는 매도 추천/비추천이 거꾸로 나옴(표본 5·3건, 매도 이유 미태깅) — 실제 데이터로 `/backtest` 확인 필요
+- 매도 판정 기준(판 뒤 20일 안 오르면 잘 판 것)과 매도 점검 임계값(5일 -15% 급락, 익절 +5% 미만)은 직관값. 대안인 '살 때 계획한 기간' 기준은 `tune.py sell horizon`으로 비교했으나 CSV 매도에는 계획이 없어 적용 범위가 1/3이고 승패 일치 74~79%, 표본 부족으로 20일 유지 — 실제 데이터로 `/backtest`·`tune.py sell horizon` 재확인 필요
 - 보류 건은 '그날 종가에 샀다면'으로 계산 (실제로 살 수 있었던 가격과 다를 수 있음)
 - 직접 기록한 체결은 날짜가 CSV와 같아야 대체됨. 날짜를 틀리게 적으면 CSV 가져오기 때 같은 거래가 두 번 잡힐 수 있음 (상세 화면에서 수동 체결을 지우면 됨)
 - 계획 준수의 손절 판정은 매수일 종가 기준 최대낙폭으로 근사 (3% 여유)

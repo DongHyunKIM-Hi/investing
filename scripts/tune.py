@@ -9,6 +9,7 @@
   uv run python scripts/tune.py sell      # 매도
   uv run python scripts/tune.py buy grid  # 후보 대신 0.05 단위 격자 탐색 (느림)
   uv run python scripts/tune.py buy rules # 판정 규칙(임계값·K·사전분포·중앙값 규칙) 변형 비교
+  uv run python scripts/tune.py sell horizon  # 매도 승패 기준: 판 뒤 20거래일(현재) vs 계획 기간
 
 고르면 similarity.py의 WEIGHTS·TOP_K·MIN_SIMILARITY, verdict.py의 RECOMMEND_P·AGAINST_P·
 AGAINST_MEDIAN·PRIOR를 손으로 바꾼다 (자동 반영하지 않음).
@@ -16,20 +17,26 @@ AGAINST_MEDIAN·PRIOR를 손으로 바꾼다 (자동 반영하지 않음).
 
 import itertools
 import sys
+from collections import Counter, defaultdict
+from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 
+import pandas as pd
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.db import SessionLocal  # noqa: E402
-from app.models import Decision  # noqa: E402
+from app.models import Decision, Fill, LotMatch, PriceBar  # noqa: E402
 from app.services.engine import verdict as V  # noqa: E402
 from app.services.engine.backtest import backtest, score, summarize  # noqa: E402
 from app.services.engine.case import case_from_decision  # noqa: E402
 from app.services.engine.similarity import MIN_SIMILARITY, TOP_K, WEIGHTS, find_similar  # noqa: E402
 from app.services.engine.verdict import decide, median  # noqa: E402
+from app.services.outcomes import value_at  # noqa: E402
 
 KEYS = ["tags", "context", "emotion", "plan", "ticker"]
 CANDIDATES: dict[str, dict[str, float]] = {
@@ -103,13 +110,129 @@ def rules(history: list, side: str) -> None:
         setattr(V, k, v)
 
 
+def _adj_series(db, ticker: str) -> pd.Series:
+    rows = db.execute(
+        select(PriceBar.day, PriceBar.adj_close)
+        .where(PriceBar.ticker == ticker)
+        .order_by(PriceBar.day)
+    ).all()
+    return pd.Series([r[1] for r in rows], index=pd.Index([r[0] for r in rows]))
+
+
+def _sell_plan_returns(db, sells: list[Decision]) -> dict[int, dict[str, float | None]]:
+    """매도마다 세 기준의 '판 뒤 수익률'(양수면 판 뒤 올랐음 = 너무 일찍 판 것).
+
+    cur: 판 뒤 20거래일 (outcome.post_exit_20d, 현재 기준)
+    plan_end: 판 날 → 살 때 계획한 기간이 끝나는 날(매수 상담일 + horizon_days).
+        계획 기간을 넘겨 팔았으면 없음
+    fwd_h: 판 날 → horizon_days 뒤
+    계획은 FIFO로 짝지어진 매수 중 수량이 가장 큰 lot의 매수 상담에서 가져온다.
+    CSV 매수에는 계획이 없다.
+    """
+    buys = {d.id: d for d in db.scalars(select(Decision).where(Decision.side == "buy")).all()}
+    fills = {f.id: f for f in db.scalars(select(Fill)).all()}
+    by_sell_fill: dict[int, list[LotMatch]] = defaultdict(list)
+    for m in db.scalars(select(LotMatch)).all():
+        by_sell_fill[m.sell_fill_id].append(m)
+    series: dict[str, pd.Series] = {}
+    out: dict[int, dict[str, float | None]] = {}
+    for d in sells:
+        o = d.outcome or {}
+        if o.get("post_exit_20d") is None or not d.fills:
+            continue
+        plans = []
+        for f in d.fills:
+            for m in by_sell_fill.get(f.id, []):
+                bf = fills.get(m.buy_fill_id)
+                bd = buys.get(bf.decision_id) if bf and bf.decision_id else None
+                if bd and bd.horizon_days:
+                    plans.append((float(m.quantity), bd.decided_on, bd.horizon_days))
+        row: dict[str, float | None] = {"cur": o["post_exit_20d"], "plan_end": None, "fwd_h": None}
+        if plans:
+            _, bought_on, horizon = max(plans)
+            s = series.setdefault(d.ticker, _adj_series(db, d.ticker))
+            sold_on = date.fromisoformat(o["sold_on"])
+            base = value_at(s, sold_on)
+            last = s.index[-1] if len(s) else None
+            for key, end in (
+                ("plan_end", bought_on + timedelta(days=horizon)),
+                ("fwd_h", sold_on + timedelta(days=horizon)),
+            ):
+                if base and last is not None and sold_on < end <= last:
+                    row[key] = (value_at(s, end) or 0) / base - 1
+            row["horizon"] = float(horizon)
+        out[d.id] = row
+    return out
+
+
+def horizon(db, sells: list[Decision]) -> None:
+    """매도 승패 기준 비교. 기준을 바꿔도 Top-K 판정이 더 갈리지 않으면 20거래일을 유지한다."""
+    rets = _sell_plan_returns(db, sells)
+    with_plan = [r for r in rets.values() if "horizon" in r]
+    print(
+        f"판 뒤 20일 확정 {len(rets)}건, 그중 살 때 계획이 있는 매도 {len(with_plan)}건 "
+        f"(계획 기간: {dict(Counter(int(r['horizon']) for r in with_plan))})"
+    )
+    crits = ("cur", "plan_end", "fwd_h")
+    print(f"\n{'기준':<9} {'확정':>4}  잘 판 비율  중앙값(피한 손익)  20일 기준과 승패 일치")
+    for c in crits:
+        vals = [r[c] for r in rets.values() if r[c] is not None]
+        if not vals:
+            print(f"{c:<9}    0")
+            continue
+        good = sum(1 for v in vals if v <= 0) / len(vals)
+        same = [r for r in rets.values() if r[c] is not None and (r["cur"] <= 0) == (r[c] <= 0)]
+        md = median(-v for v in vals) or 0.0
+        agree = len(same) / len(vals) * 100
+        print(f"{c:<9} {len(vals):>4}  {good * 100:8.0f}%  {md * 100:+14.1f}%  {agree:18.0f}%")
+    print("\n이유별 '잘 판' 비율 (n):  cur / plan_end / fwd_h")
+    by_tag: dict[str, list[dict]] = defaultdict(list)
+    for d in sells:
+        if d.id in rets:
+            tags = sorted(t for t in d.reason_tags or [] if t != "unknown")
+            by_tag["+".join(tags) or "(없음)"].append(rets[d.id])
+    for tag, rows in sorted(by_tag.items()):
+        cells = []
+        for c in crits:
+            vals = [r[c] for r in rows if r[c] is not None]
+            good = sum(1 for v in vals if v <= 0) / len(vals) * 100 if vals else None
+            cells.append(f"{good:3.0f}% ({len(vals):>3})" if good is not None else "  –  (  0)")
+        print(f"  {tag:<28} {'  '.join(cells)}")
+    print("\n백테스트 (기준별로 승패를 바꿔 Top-K 판정):")
+    print(f"  {'기준':<9} {'판정':>7} {'Brier':>6} {'spread':>7}  추천 n/승률  비추천 n/승률")
+    for c in crits:
+        hist = []
+        for d in sells:
+            base = case_from_decision(d)
+            v = rets.get(d.id, {}).get(c)
+            hist.append(
+                replace(base, win=v <= 0, ret=-v)
+                if v is not None
+                else replace(base, win=None, ret=None, closed_on=None)
+            )
+        bt = backtest(hist)
+        sc, by = score(bt), summarize(bt)
+        brier = f"{sc.brier:.3f}" if sc.brier is not None else "–"
+        spread = f"{sc.spread * 100:+.0f}%" if sc.spread is not None else "–"
+        head = f"  {c:<9} {sc.judged:>3}/{sc.total:<3} {brier:>6} {spread:>7}"
+        print(f"{head}  {_cell(by['recommend']):<12} {_cell(by['against'])}")
+
+
 def _cell(s) -> str:
     return f"{s.n:>2}/{s.win_rate * 100:3.0f}%" if s.win_rate is not None else f"{s.n:>2}/  –"
 
 
 def main(side: str, mode: str) -> None:
     with SessionLocal() as db:
-        decisions = db.scalars(select(Decision).where(Decision.side == side)).all()
+        decisions = db.scalars(
+            select(Decision).where(Decision.side == side).options(selectinload(Decision.fills))
+        ).all()
+        if mode == "horizon":
+            if side != "sell":
+                print("horizon 비교는 매도만: uv run python scripts/tune.py sell horizon")
+                return
+            horizon(db, list(decisions))
+            return
     history = [case_from_decision(d) for d in decisions]
     resolved = [c for c in history if c.win is not None]
     tagged = sum(1 for c in resolved if c.tags)
