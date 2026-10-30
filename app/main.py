@@ -56,9 +56,9 @@ def health():
         with SessionLocal() as db:
             db.execute(text("select 1"))
             last = last_run(db, RECOMPUTE)
-    except Exception as e:  # DB가 죽었을 때 503
+    except Exception:  # DB가 죽었을 때 503. 공개 응답이라 상세(호스트·사용자명)는 로그에만
         log.exception("health check failed")
-        return JSONResponse({"ok": False, "db": str(e)}, status_code=503)
+        return JSONResponse({"ok": False, "db": "unavailable"}, status_code=503)
     # 재계산이 오래 안 돌았어도 앱은 살아 있으므로 200. 모니터링은 recompute_stale 을 보면 된다
     return {
         "ok": True,
