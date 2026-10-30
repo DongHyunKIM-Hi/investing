@@ -204,6 +204,7 @@
 {% endfor %}
 <details>
   <summary>최근 보류한 결정</summary>
+  <div class="overflow-auto">
   <table class="striped">
     <thead><tr><th>날짜</th><th>종목</th><th>구분</th><th>판정</th><th>20일 뒤</th><th>60일 뒤</th></tr></thead>
     <tbody>
@@ -219,6 +220,7 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </details>
 {% else %}
 <p class="muted">상담 후 '안 살래요'·'안 팔래요'를 고른 기록이 아직 없어요. 안 한 것도 기록해 두면 참은 게 잘한 건지 여기서 보여 줘요.</p>
