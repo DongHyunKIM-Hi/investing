@@ -55,6 +55,17 @@ ol.mistakes li { margin: .5rem 0; }
 /* 메뉴: 좁은 화면에서 항목 단위로 줄바꿈 (글자 중간에서 끊기지 않게) */
 header nav ul:last-child { flex-wrap: wrap; justify-content: flex-end; }
 header nav li { white-space: nowrap; }
+/* 폰 폭: 브랜드를 윗줄에 따로 두고 메뉴는 왼쪽 정렬로 줄바꿈 (브랜드가 메뉴 줄 사이에 끼지 않게) */
+@media (max-width: 576px) {
+  header nav { flex-direction: column; align-items: flex-start; }
+  header nav ul:last-child { justify-content: flex-start; margin-top: -.6rem; }
+  header nav li { padding-top: .3rem; padding-bottom: .3rem; font-size: .9rem; }
+  header nav li form button { padding: .15rem .55rem; font-size: .8rem; }
+}
+/* 입력 옆 버튼과 도구 모음 버튼은 낱말 중간에서 끊지 않는다 (홈 '상담 시작', 매매 기록 도구 모음) */
+[role="group"] > button, .actions > button, .actions > a[role="button"], .actions > form > button { white-space: nowrap; }
+.toolbar { align-items: center; margin-bottom: .5rem; }
+.toolbar .export { margin-left: auto; white-space: nowrap; }
 
 /* 체결 기록 · 필터 · 삭제 */
 button.small { padding: .2rem .6rem; font-size: .8rem; margin: 0; }
