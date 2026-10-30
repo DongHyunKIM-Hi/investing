@@ -9,7 +9,7 @@ uv run alembic upgrade head          # 마이그레이션
 uv run fastapi dev app/main.py       # http://localhost:8000 (비밀번호: .env 의 APP_PASSWORD)
 docker compose --profile app up -d --build   # 앱까지 컨테이너로 (Dockerfile, /health 헬스체크)
 ```
-- 사용자용 안내는 `README.md`, 환경 변수 목록은 `.env.example`. 기본 비밀값(APP_PASSWORD·SESSION_SECRET)이면 시작 로그와 로그인 화면에 경고
+- 사용자용 안내는 `README.md`, 환경 변수 목록은 `.env.example`. 로그는 `app/logging_setup.py`(stdout + `LOG_FILE` 회전 파일, 앱·cron 스크립트 공용). 기본 비밀값(APP_PASSWORD·SESSION_SECRET)이면 시작 로그와 로그인 화면에 경고
 - `.env`에 `ANTHROPIC_API_KEY`가 있으면 대화형 상담, 없으면 폼 + 키워드 태그 추천으로 동작
 - IONQ 데모 DB(`ggeol_demo`) 만들기: `scripts/demo_ionq.py` 상단 docstring 참고. `seed`는 DB 이름에 `demo`가 없으면 거부
 - 페르소나 데모 DB(`ggeol_demo_persona`, 15종목·2년 반·체결 400건·상담 350건): `scripts/demo_persona.py` docstring 참고. 다섯 가지 매매 습관을 실제 종가 위에 규칙으로 돌린 것이라 엔진·성적표·리포트를 표본 있는 상태로 볼 수 있음
@@ -65,7 +65,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - [x] 5단계(신뢰 측정, `ROADMAP.md`): 상담 성적표, 주간 회고, 판정 거스른 이유 기록, 결정 상세 미니 차트
 - [ ] 6단계(데이터): [x] 정리할 결정 화면 · [x] 분할 뒤 계획가 보정 · [x] 홈 태깅 카드(미태깅 5건+, 저장하면 다음 건) · [ ] 증권사 프리셋(실제 파일 필요) · [ ] 과거 실적일 지표(소스 필요)
 - [ ] 7단계(엔진): [x] 임계값 상수화 + `tune.py rules` · [x] 페르소나 데이터로 1차 검증(신호 없음, 기본값 유지) · [ ] 실제 데이터 30건 뒤 재검토 · [ ] 시장 국면 지표 · [ ] 임베딩 검색
-- [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [ ] 시세 공급자 교체(대체 공급자 필요)
+- [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [ ] 시세 공급자 교체(대체 공급자 필요)
 - [x] 보유 현황·계획 점검 (`/positions`): 손절 이탈·목표 도달·기간 초과·계획 없음 알림
 - [x] 런칭 준비: 프롬프트 개정, Dockerfile·compose app 프로필·/health, 에러 화면, 로그인 실패 지연, 기본 비밀값 경고, 첫 사용 안내, README, 결정 CSV 내보내기, 백업 스크립트
 

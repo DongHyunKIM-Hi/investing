@@ -39,7 +39,7 @@
 - [x] 복원 스크립트 `scripts/restore.sh` (복원 전 자동 백업, `--yes` 필요). cron 등록과 실제 복원 리허설은 운영자가
 - [ ] 시세 공급자 교체 준비: yfinance가 막히면 Polygon/Finnhub로 (`MarketDataProvider` 프로토콜은 이미 있음)
 - [x] `/health`에 마지막 재계산 시각·경고 여부·사흘 초과(`recompute_stale`) 표시, 보유 현황에도 표시 (`job_runs`)
-- [ ] 운영 로그 파일 분리 (지금은 stdout → 컨테이너 로그)
+- [x] 운영 로그 파일 분리: `LOG_FILE`이 있으면 앱·recompute·review 로그를 회전 파일(5MB×5)에도 남김 (`app/logging_setup.py`, 컨테이너는 `/srv/data/logs/app.log`)
 - [x] 상담 LLM 호출마다 토큰·캐시 읽기·지연 INFO 로그 (DB 저장은 안 함)
 
 ## 9단계: 사용성

@@ -10,6 +10,7 @@ crontab 예 (월요일 오전 8시 30분, 한국 시간):
   30 8 * * 1 cd /path/to/investing && uv run python scripts/review.py
 """
 
+import logging
 import sys
 from datetime import date
 from pathlib import Path
@@ -17,13 +18,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.config import settings  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
+from app.logging_setup import configure_logging  # noqa: E402
 from app.services.market.prices import PriceService  # noqa: E402
 from app.services.review import DAYS, review_lines  # noqa: E402
 from app.services.weekly import weekly_review  # noqa: E402
 
 
 def main(args: list[str]) -> int:
+    configure_logging(logging.WARNING, settings.log_file)
     days = int(args[0]) if args else DAYS
     with SessionLocal() as db:
         review = weekly_review(db, PriceService(db), date.today(), days)

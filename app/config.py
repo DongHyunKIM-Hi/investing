@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     consult_model: str = "claude-opus-5-5"
     consult_effort: str = "low"  # 대화형 상담은 짧은 응답 위주라 낮은 effort로 충분
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
+    log_file: Path | None = None  # 있으면 앱·cron 스크립트 로그를 이 파일에도 남김 (5MB×5 회전)
 
     @property
     def insecure_defaults(self) -> list[str]:

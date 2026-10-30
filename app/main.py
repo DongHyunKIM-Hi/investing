@@ -9,11 +9,12 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import ROOT_DIR, settings
 from app.db import SessionLocal
+from app.logging_setup import configure_logging
 from app.routers import auth, consult, positions, report, trades
 from app.services.jobs import RECOMPUTE, is_stale, last_run
 from app.web import templates
 
-logging.basicConfig(level=logging.INFO)
+configure_logging(logging.INFO, settings.log_file)
 log = logging.getLogger(__name__)
 if settings.insecure_defaults:
     log.warning(
