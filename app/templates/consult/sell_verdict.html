@@ -76,7 +76,7 @@
       <span class="{{ po.post_exit_20d|tone }} result">판 뒤 {{ po.post_exit_20d|pct }} {{ "껄" if rose else "잘 판" }}</span>
     </header>
     <p class="sim muted">유사도 {{ "%.0f"|format(m.similarity * 100) }}%
-      {% set names = {"tags": "이유", "context": "상황", "emotion": "감정", "plan": "계획", "ticker": "종목"} %}
+      {% set names = {"tags": "이유", "context": "상황", "emotion": "감정", "plan": "계획", "ticker": "종목", "conviction": "확신", "horizon": "기간"} %}
       ({% for k, s in m.parts.items() %}{{ names[k] }} {{ "%.0f"|format(s * 100) }}{% if not loop.last %} · {% endif %}{% endfor %})</p>
     <p>{% for t in past.reason_tags %}<span class="tag">{{ SELL_REASONS.get(t, t) }}</span>{% else %}<span class="muted">이유 미기록</span>{% endfor %}
        {% if past.emotion and past.emotion != "unknown" %}<span class="muted">· {{ EMOTIONS[past.emotion] }}</span>{% endif %}</p>

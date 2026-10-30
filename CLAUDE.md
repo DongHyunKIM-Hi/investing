@@ -32,7 +32,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/review.py` — 주간 회고 (순수 함수): 지난 7일 상담·판정 거스른 결정·청산·점검 알림. `weekly.py`가 DB에서 재료를 모아 홈 카드와 `scripts/review.py`(월요일 cron 메일용)가 같이 씀
 - `app/services/report.py` — 껄껄껄 리포트: 이유·감정·상황·계획·종목별 성적, 반복 실수 Top 3, 너무 일찍 판 비율 (순수 함수)
 - `app/services/recompute.py` — 티커 단위로 FIFO → context → outcome 재계산, `track_skipped`(보류한 상담 결정의 '샀다면' 결과를 `outcome`에 `status: skipped`로 기록)
-- `app/services/engine/` — 판정 엔진 (전부 순수 함수): `case`(Decision→Case, 매수·매도, `followed`=추천·비추천을 따랐나), `similarity`(유사 전적 Top-K), `verdict`(베타 스무딩 승률·판정·패턴), `checks`(매수 계획·매도 위험 신호), `summary`(판정 화면 맨 위 한 줄 결론: 승률 → 나쁜 패턴 → 급한 경고, `verdict_detail.headline`에 고정), `backtest`(엔진 사후 검증)
+- `app/services/engine/` — 판정 엔진 (전부 순수 함수): `case`(Decision→Case, 매수·매도, `followed`=추천·비추천을 따랐나), `similarity`(유사 전적 Top-K. 확신도·계획 기간 항목과 시장 국면 척도 `REGIME_SCALES`는 기본 꺼짐), `verdict`(베타 스무딩 승률·판정·패턴), `checks`(매수 계획·매도 위험 신호), `summary`(판정 화면 맨 위 한 줄 결론: 승률 → 나쁜 패턴 → 급한 경고, `verdict_detail.headline`에 고정), `backtest`(엔진 사후 검증)
   - 매도 Case: 판 뒤 20거래일 동안 안 오르면 win, `ret` = -(판 뒤 20일 수익률), `closed_on` = 그 20거래일째(`post_exit_on`). 그래서 매수와 같은 `decide`를 쓴다
 - `app/services/position.py` — 보유 lot·평단가·평가 손익 (매도 상담 시작 시 context에 저장)
 - `app/services/watch.py` — 보유 종목 계획 점검 (순수 함수): 살 때 남긴 손절가·목표가·기간과 현재가 대조. `holdings.py`가 DB에서 보유 종목을 모아 호출 → `/positions` 화면과 `scripts/recompute.py` 출력이 같이 씀. 시세는 캐시만 쓰고 '시세 갱신' 버튼으로 받음
@@ -64,7 +64,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - [x] 4단계 보완: 체결 직접 기록(CSV 없이 결과 추적), 결정 상세·태그 수정, 기록 필터, 상담 삭제, 재계산 CLI
 - [x] 5단계(신뢰 측정, `ROADMAP.md`): 상담 성적표, 주간 회고, 판정 거스른 이유 기록, 결정 상세 미니 차트
 - [ ] 6단계(데이터): [x] 정리할 결정 화면 · [x] 분할 뒤 계획가 보정 · [x] 홈 태깅 카드(미태깅 5건+, 저장하면 다음 건) · [ ] 증권사 프리셋(실제 파일 필요) · [ ] 과거 실적일 지표(소스 필요)
-- [ ] 7단계(엔진): [x] 임계값 상수화 + `tune.py rules` · [x] 페르소나 데이터로 1차 검증(신호 없음, 기본값 유지) · [ ] 실제 데이터 30건 뒤 재검토 · [ ] 시장 국면 지표 · [ ] 임베딩 검색
+- [ ] 7단계(엔진): [x] 임계값 상수화 + `tune.py rules` · [x] 페르소나 데이터로 1차 검증(신호 없음, 기본값 유지) · [x] 매도 기준·확신도·기간·시장 국면 변형 비교(모두 신호 없음, 기본값 유지) · [ ] 실제 데이터 30건 뒤 재검토 · [ ] 임베딩 검색
 - [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [ ] 시세 공급자 교체(대체 공급자 필요)
 - [x] 보유 현황·계획 점검 (`/positions`): 손절 이탈·목표 도달·기간 초과·계획 없음 알림
 - [x] 9단계 일부: 홈 태깅 카드 · 상담 다른 날 이어가기 · 모바일 레이아웃 점검(폰 폭 메뉴·버튼·표). 남은 것: 실제 API 키 프롬프트 검증

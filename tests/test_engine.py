@@ -159,3 +159,31 @@ def test_find_similar_accepts_custom_weights():
     top = find_similar(q, [same_ticker, same_reason], weights=ticker_only, min_similarity=0.0)
     assert top[0].case.id == 2
     assert find_similar(q, [same_ticker, same_reason])[0].case.id == 3
+
+
+def test_conviction_and_horizon_only_count_when_weighted():
+    from dataclasses import replace
+
+    from app.services.engine.similarity import REGIME_SCALES, WEIGHTS
+
+    q = replace(case(1, {"theme"}, SURGE), conviction=5, horizon_days=30)
+    near = replace(case(2, {"theme"}, SURGE, days_ago=300), conviction=4, horizon_days=60)
+    far = replace(case(3, {"theme"}, SURGE, days_ago=300), conviction=1, horizon_days=5)
+    default = similarity(q, near)
+    assert default is not None and "conviction" not in default[1] and "horizon" not in default[1]
+
+    w = {**WEIGHTS, "conviction": 0.2, "horizon": 0.2}
+    a, b = similarity(q, near, w), similarity(q, far, w)
+    assert a is not None and b is not None
+    assert a[1]["conviction"] == 0.75 and a[1]["horizon"] == 0.5
+    assert b[1]["conviction"] == 0.0 and b[1]["horizon"] == pytest.approx(1 / 6)
+    assert a[0] > b[0]
+
+    # 시장 국면 척도: SPY가 200일선 아래였던 매매는 덜 비슷해진다
+    bull = replace(case(4, {"theme"}, {**SURGE, "spy_vs_ma200": 0.05}, days_ago=300))
+    bear = replace(case(5, {"theme"}, {**SURGE, "spy_vs_ma200": -0.15}, days_ago=300))
+    qq = replace(q, context={**SURGE, "spy_vs_ma200": 0.05})
+    plain = similarity(qq, bull), similarity(qq, bear)
+    regime = similarity(qq, bull, scales=REGIME_SCALES), similarity(qq, bear, scales=REGIME_SCALES)
+    assert plain[0] and plain[1] and plain[0][0] == plain[1][0]
+    assert regime[0] and regime[1] and regime[0][0] > regime[1][0]

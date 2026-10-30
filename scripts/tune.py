@@ -34,13 +34,30 @@ from app.models import Decision, Fill, LotMatch, PriceBar  # noqa: E402
 from app.services.engine import verdict as V  # noqa: E402
 from app.services.engine.backtest import backtest, score, summarize  # noqa: E402
 from app.services.engine.case import case_from_decision  # noqa: E402
-from app.services.engine.similarity import MIN_SIMILARITY, TOP_K, WEIGHTS, find_similar  # noqa: E402
+from app.services.engine.similarity import (  # noqa: E402
+    MIN_SIMILARITY,
+    REGIME_SCALES,
+    TOP_K,
+    WEIGHTS,
+    find_similar,
+)
 from app.services.engine.verdict import decide, median  # noqa: E402
 from app.services.outcomes import value_at  # noqa: E402
 
-KEYS = ["tags", "context", "emotion", "plan", "ticker"]
+KEYS = ["tags", "context", "emotion", "plan", "ticker", "conviction", "horizon"]
 CANDIDATES: dict[str, dict[str, float]] = {
     "현재": dict(WEIGHTS),
+    "확신·기간": {
+        "tags": 0.35,
+        "context": 0.30,
+        "emotion": 0.10,
+        "plan": 0.05,
+        "ticker": 0.10,
+        "conviction": 0.05,
+        "horizon": 0.05,
+    },
+    "확신 강조": {"tags": 0.35, "context": 0.30, "emotion": 0.1, "ticker": 0.1, "conviction": 0.15},
+    "기간 강조": {"tags": 0.35, "context": 0.30, "emotion": 0.1, "ticker": 0.1, "horizon": 0.15},
     "이유 중심": {"tags": 0.55, "context": 0.25, "emotion": 0.10, "plan": 0.05, "ticker": 0.05},
     "상황 중심": {"tags": 0.25, "context": 0.50, "emotion": 0.10, "plan": 0.05, "ticker": 0.10},
     "종목 무시": {"tags": 0.45, "context": 0.40, "emotion": 0.10, "plan": 0.05, "ticker": 0.00},
@@ -57,7 +74,7 @@ def grid() -> dict[str, dict[str, float]]:
         if plan < 0 or plan > 0.2 or tags + context < 0.5:
             continue
         w = {"tags": tags, "context": context, "emotion": emotion, "plan": plan, "ticker": ticker}
-        out["/".join(f"{w[k]:.2f}" for k in KEYS)] = w
+        out["/".join(f"{w.get(k, 0.0):.2f}" for k in KEYS)] = w
     return out
 
 
@@ -73,6 +90,7 @@ RULES: list[tuple[str, dict, dict]] = [
     ("K=20", {"k": 20}, {}),
     ("유사도 0.25↑", {"min_similarity": 0.25}, {}),
     ("유사도 0.5↑", {"min_similarity": 0.5}, {}),
+    ("시장 국면 포함", {"scales": REGIME_SCALES}, {}),  # 상황 지표에 SPY 200일선 대비 추가
 ]
 
 
@@ -252,7 +270,7 @@ def main(side: str, mode: str) -> None:
     head = f"{'설정':<10} {'가중치 ' + keys:<34} {'판정':>6} {'Brier':>6} {'spread':>7}"
     print(head + "  추천 n/승률  비추천 n/승률")
     for name, w, sc, by in rows[:25]:
-        ws = "/".join(f"{w[k]:.2f}" for k in KEYS)
+        ws = "/".join(f"{w.get(k, 0.0):.2f}" for k in KEYS)
         brier = f"{sc.brier:.3f}" if sc.brier is not None else "–"
         spread = f"{sc.spread * 100:+.0f}%" if sc.spread is not None else "–"
         judged = f"{sc.judged}/{sc.total}"
