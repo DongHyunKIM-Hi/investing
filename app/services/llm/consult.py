@@ -238,6 +238,12 @@ def situation_text(ticker: str, ctx: Mapping[str, Any], side: str = "buy") -> st
     ]
     if ctx.get("next_earnings"):
         lines.append(f"다음 실적발표 예정일: {ctx['next_earnings']}")
+    if ctx.get("started_on"):
+        lines.append(
+            f"이 상담은 {ctx['started_on']}에 시작해 오늘 이어가는 것."
+            " 위 지표는 오늘 기준으로 갱신됨."
+            " 앞선 대화에서 말한 가격·수익률과 달라졌으면 한 번만 숫자로 짚고 계속 진행"
+        )
     if side == "sell":
         lines += position_text(ctx)
     return "\n".join(lines)

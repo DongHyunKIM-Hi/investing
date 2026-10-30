@@ -19,7 +19,10 @@ from app.services.consult import (
     chat,
     held_tickers,
     judge,
+    needs_resume,
     open_consult,
+    resume_consult,
+    snapshot_context,
     start_consult,
     visible_messages,
 )
@@ -52,6 +55,21 @@ def _get(db: Session, decision_id: int) -> Decision:
     if d is None or d.source != "consult":
         raise HTTPException(404)
     return d
+
+
+def _resume(db: Session, d: Decision) -> tuple[date | None, str | None]:
+    """전에 시작한 상담을 오늘 열면 결정일·지표를 오늘 기준으로 옮긴다. (원래 시작일, 시세 오류)."""
+    today = date.today()
+    if not needs_resume(d, today):
+        return None, None
+    try:
+        ctx = snapshot_context(db, d.ticker, d.side, PriceService(db), today)
+    except ValueError as e:
+        db.rollback()
+        return None, f"{e} 전에 본 상황 그대로 이어갑니다."
+    started = resume_consult(d, ctx, today)
+    db.commit()
+    return started, None
 
 
 def _num(raw: str) -> float | None:
@@ -104,7 +122,7 @@ def consult_start(
         raise HTTPException(400)
     if not TICKER.match(symbol):
         return consult_home(request, db, ticker, side, error="티커 형식이 아닙니다 (예: IONQ)")
-    if existing := open_consult(db, symbol, side, date.today()):
+    if existing := open_consult(db, symbol, side):
         return RedirectResponse(f"/consult/{existing.id}", status_code=303)
     try:
         d = start_consult(db, symbol, PriceService(db), side)
@@ -125,6 +143,7 @@ def consult_page(
 ):
     d = _get(db, decision_id)
     if d.verdict is None:
+        resumed, error = _resume(db, d)
         suggested, emotion = suggest_tags(d.reason_text or "", d.side)
         return templates.TemplateResponse(
             request,
@@ -135,7 +154,8 @@ def consult_page(
                 "llm_enabled": _llm() is not None,
                 "suggested": suggested,
                 "suggested_emotion": emotion,
-                "error": None,
+                "resumed_from": resumed,
+                "error": error,
             },
         )
     detail = d.verdict_detail or {}
@@ -178,6 +198,7 @@ def consult_chat(request: Request, db: DB, decision_id: int, message: Annotated[
     text = message.strip()
     if llm is None or d.verdict is not None or not text:
         raise HTTPException(400)
+    _resume(db, d)
     try:
         done = chat(db, d, llm, text)
     except ConsultError as e:
@@ -236,6 +257,7 @@ def consult_form(
     d = _get(db, decision_id)
     if d.verdict is not None:
         return RedirectResponse(f"/consult/{d.id}", status_code=303)
+    _resume(db, d)
     base = {
         "reason_tags": reasons or ["unknown"],
         "emotion": emotion,
@@ -266,6 +288,7 @@ def consult_form(
                 "llm_enabled": _llm() is not None,
                 "suggested": suggested,
                 "suggested_emotion": emo,
+                "resumed_from": None,
                 "error": f"입력값을 확인하세요: {e.errors()[0]['msg']}",
             },
             status_code=422,

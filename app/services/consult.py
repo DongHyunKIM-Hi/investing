@@ -35,24 +35,30 @@ from app.taxonomy import EMOTIONS, reasons_for
 LOOKBACK = timedelta(days=400)
 
 
-def open_consult(db: Session, ticker: str, side: str, today: date) -> Decision | None:
-    """오늘 시작해 아직 판정 전인 같은 종목·방향 상담. 있으면 새로 만들지 않고 이어간다."""
+def open_consult(db: Session, ticker: str, side: str) -> Decision | None:
+    """아직 판정 전인 같은 종목·방향 상담 중 가장 최근 것. 있으면 새로 만들지 않고 이어간다.
+
+    며칠 전에 시작했어도 이어간다 (화면에서 열 때 resume_consult가 오늘 기준으로 맞춘다).
+    """
     return db.scalars(
         select(Decision)
         .where(
             Decision.ticker == ticker,
             Decision.side == side,
             Decision.source == "consult",
-            Decision.decided_on == today,
             Decision.verdict.is_(None),
         )
-        .order_by(Decision.id.desc())
+        .order_by(Decision.decided_on.desc(), Decision.id.desc())
     ).first()
 
 
-def start_consult(db: Session, ticker: str, prices: PriceService, side: str = "buy") -> Decision:
-    """티커의 현재 상황을 스냅샷으로 찍고 '고민 중' 결정을 만든다."""
-    today = date.today()
+def snapshot_context(
+    db: Session, ticker: str, side: str, prices: PriceService, today: date
+) -> dict[str, Any]:
+    """상담 시작·이어가기 때 찍는 '지금 상황'.
+
+    전 거래일까지 지표, 직전 종가, 다음 실적일, 매도면 보유 현황.
+    """
     bars = prices.bars(ticker, today - LOOKBACK, today)
     if bars.empty:
         raise ValueError(f"{ticker} 시세를 찾을 수 없습니다. 티커를 확인하세요.")
@@ -64,10 +70,32 @@ def start_consult(db: Session, ticker: str, prices: PriceService, side: str = "b
         ctx["last_close"] = round(float(past_close.iloc[-1]), 4)
     if earnings := prices.provider.next_earnings(ticker):
         ctx["next_earnings"] = earnings.isoformat()
-
     if side == "sell":
         ctx.update(holding_of(db, ticker, ctx.get("last_close"), today, prices.splits(ticker)))
+    return ctx
 
+
+def needs_resume(d: Decision, today: date) -> bool:
+    """전에 시작하고 판정 전인 상담인가. 그러면 결정일·지표를 오늘 기준으로 옮겨야 한다."""
+    return d.verdict is None and d.decided_on < today
+
+
+def resume_consult(d: Decision, ctx: dict[str, Any], today: date) -> date:
+    """다른 날 시작한 상담을 오늘 이어간다: 결정일을 오늘로, 상황 지표를 새 스냅샷으로.
+
+    대화 기록은 그대로 두고(append-only), 처음 시작한 날은 context.started_on 에 남겨
+    상담 프롬프트가 "며칠 전에 시작한 상담"임을 알 수 있게 한다. 반환값은 원래 시작일.
+    """
+    started = date.fromisoformat((d.context or {}).get("started_on") or d.decided_on.isoformat())
+    d.context = {**ctx, "started_on": started.isoformat()}
+    d.decided_on = today
+    return started
+
+
+def start_consult(db: Session, ticker: str, prices: PriceService, side: str = "buy") -> Decision:
+    """티커의 현재 상황을 스냅샷으로 찍고 '고민 중' 결정을 만든다."""
+    today = date.today()
+    ctx = snapshot_context(db, ticker, side, prices, today)
     decision = Decision(
         ticker=ticker,
         side=side,
