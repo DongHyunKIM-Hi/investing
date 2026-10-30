@@ -231,6 +231,14 @@ def recompute_all(request: Request, db: DB):
     )
 
 
+def next_untagged(db: Session, exclude_id: int | None = None) -> Decision | None:
+    """이유가 비어 있는 결정 중 가장 최근 것 하나 (홈·저장 뒤 이어서 태깅할 카드)."""
+    q = select(Decision).where(Decision.tagged_at.is_(None))
+    if exclude_id is not None:
+        q = q.where(Decision.id != exclude_id)
+    return db.scalars(q.order_by(Decision.decided_on.desc(), Decision.id.desc()).limit(1)).first()
+
+
 @router.get("/tagging", response_class=HTMLResponse)
 def tagging(request: Request, db: DB):
     decisions = db.scalars(
@@ -324,7 +332,9 @@ def save_tags(
     reasons: Annotated[list[str] | None, Form()] = None,
     emotion: Annotated[str, Form()] = "unknown",
     reason_text: Annotated[str, Form()] = "",
+    queue: bool = False,
 ):
+    """태그 저장. queue=1(홈 카드)이면 저장 결과 아래에 다음 미태깅 결정 카드를 이어 붙인다."""
     decision = db.get(Decision, decision_id)
     if decision is None:
         raise HTTPException(404)
@@ -334,4 +344,18 @@ def save_tags(
     decision.reason_text = reason_text.strip() or None
     decision.tagged_at = datetime.now(UTC)
     db.commit()
-    return templates.TemplateResponse(request, "trades/_tagged.html", {"d": decision})
+    if not queue:
+        return templates.TemplateResponse(request, "trades/_tagged.html", {"d": decision})
+    remaining = db.scalar(
+        select(func.count()).select_from(Decision).where(Decision.tagged_at.is_(None))
+    )
+    return templates.TemplateResponse(
+        request,
+        "trades/_tag_queue.html",
+        {
+            "saved": decision,
+            "tag_next": next_untagged(db),
+            "untagged": remaining or 0,
+            "tag_queue": True,
+        },
+    )

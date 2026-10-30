@@ -10,7 +10,12 @@
   </ol>
   <p class="muted"><small>{% if llm_enabled %}Claude와 대화로 상담해요.{% else %}.env에 ANTHROPIC_API_KEY를 넣으면 Claude와 대화로 상담할 수 있어요. 지금은 폼으로 기록해요.{% endif %}</small></p>
 </article>
-{% elif untagged >= 5 %}
+{% elif tag_next %}
+<details class="tag-nudge" open>
+  <summary><strong>이유가 비어 있는 과거 결정 {{ untagged }}건</strong> <small class="muted">· 태깅하면 판정에 쓰는 표본이 늘어요. 기억나는 만큼만, 모르면 그냥 저장.</small></summary>
+  <div id="tag-queue">{% with saved = None %}{% include "trades/_tag_queue.html" %}{% endwith %}</div>
+</details>
+{% elif untagged %}
 <p class="muted"><small>이유가 비어 있는 과거 결정이 {{ untagged }}건 있어요. <a href="/trades/tagging">태깅</a>하면 판정에 쓰는 표본이 늘어요.</small></p>
 {% endif %}
 <hgroup>

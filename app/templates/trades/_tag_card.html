@@ -16,7 +16,7 @@
     <span>시장(SPY) 20일 <b class="{{ c.spy_ret_20d|tone }}">{{ c.spy_ret_20d|pct }}</b></span>
   </p>
   {% endif %}
-  <form hx-post="/trades/{{ d.id }}/tags" hx-target="#decision-{{ d.id }}" hx-swap="outerHTML">
+  <form {% if tag_queue %}hx-post="/trades/{{ d.id }}/tags?queue=1" hx-target="#tag-queue" hx-swap="innerHTML"{% else %}hx-post="/trades/{{ d.id }}/tags" hx-target="#decision-{{ d.id }}" hx-swap="outerHTML"{% endif %}>
     <fieldset class="chips">
       <legend>이유 (여러 개 가능)</legend>
       {% for key, label in reasons.items() %}

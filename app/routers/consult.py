@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
+from app.routers.trades import next_untagged
 from app.services.chart_data import decision_chart
 from app.services.consult import (
     apply_record,
@@ -38,6 +39,7 @@ DB = Annotated[Session, Depends(get_db)]
 TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 USER_ACTIONS = {"executed", "skipped", "pending"}
 NOTE_MAX = 300  # 판정을 거스른 이유 한 줄
+TAG_NUDGE_MIN = 5  # 이유 없는 결정이 이만큼 쌓이면 홈에서 바로 태깅 카드를 보여준다
 SIDES = {"buy", "sell"}
 
 
@@ -80,6 +82,8 @@ def consult_home(
             "recent": recent,
             "fill_count": fill_count,
             "untagged": untagged or 0,
+            "tag_next": next_untagged(db) if (untagged or 0) >= TAG_NUDGE_MIN else None,
+            "tag_queue": True,
             "llm_enabled": _llm() is not None,
             "ticker": ticker,
             "side": side if side in SIDES else "buy",

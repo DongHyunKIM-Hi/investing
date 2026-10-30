@@ -1,0 +1,8 @@
+{# 홈의 바로 태깅 카드: 저장된 결과(있으면) + 다음 미태깅 결정 카드 + 남은 건수. #tag-queue 안을 통째로 바꾼다 #}
+{% if saved %}{% with d = saved %}{% include "trades/_tagged.html" %}{% endwith %}{% endif %}
+{% if tag_next %}
+{% with d = tag_next %}{% include "trades/_tag_card.html" %}{% endwith %}
+<p class="muted"><small>{{ "남은 " if saved }}미태깅 결정 {{ untagged }}건 · <a href="/trades/tagging">한 번에 보기</a></small></p>
+{% else %}
+<p class="muted"><small>이유가 비어 있는 결정을 모두 채웠어요. 🎉</small></p>
+{% endif %}

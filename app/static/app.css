@@ -86,3 +86,8 @@ a[role="button"].small { padding: .2rem .6rem; font-size: .8rem; }
 .chart { width: 100%; height: auto; display: block; }
 .chart .axis { font-size: 10px; fill: var(--pico-muted-color); }
 .chart .level { font-size: 10px; }
+
+/* 홈: 미태깅 결정 바로 태깅 */
+.tag-nudge { margin-bottom: 1.5rem; }
+.tag-nudge summary { font-size: .95rem; }
+.tag-nudge article { margin-bottom: .8rem; }
