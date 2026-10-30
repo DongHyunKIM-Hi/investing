@@ -10,6 +10,11 @@
   {% endif %}
 </hgroup>
 {% if resumed_from %}<p class="flag good">{{ resumed_from }}에 시작한 상담을 이어가요. 상황 지표는 오늘 기준으로 새로 봤고, 결정일도 오늘로 적혀요.</p>
+{% elif stale %}
+<form method="post" action="/consult/{{ d.id }}/resume" class="flag resume">
+  {{ d.decided_on }}에 시작한 상담이에요. 아래 상황은 그날 기준이라, 이어가려면 오늘 기준으로 다시 봐야 해요. (대화나 폼을 보내도 자동으로 옮겨요)
+  <button class="outline small">오늘 기준으로 이어가기</button>
+</form>
 {% elif (d.context or {}).started_on %}<p class="muted"><small>{{ d.context.started_on }}에 시작해 이어가는 상담이에요.</small></p>{% endif %}
 {% include "consult/_situation.html" %}
 {% if d.side == "sell" %}{% include "consult/_position.html" %}{% endif %}

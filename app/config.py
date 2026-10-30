@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -17,6 +18,15 @@ class Settings(BaseSettings):
     consult_effort: str = "low"  # 대화형 상담은 짧은 응답 위주라 낮은 effort로 충분
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
     log_file: Path | None = None  # 있으면 앱·cron 스크립트 로그를 이 파일에도 남김 (5MB×5 회전)
+
+    @field_validator("log_file", mode="after")
+    @classmethod
+    def _anchor_log_file(cls, v: Path | None) -> Path | None:
+        """상대 경로는 실행 위치가 아니라 프로젝트 기준.
+
+        cron이 다른 디렉터리에서 돌아도 같은 파일에 쓴다.
+        ."""
+        return v if v is None or v.is_absolute() else ROOT_DIR / v
 
     @property
     def insecure_defaults(self) -> list[str]:

@@ -27,7 +27,7 @@ from app.services.weekly import weekly_review  # noqa: E402
 
 
 def main(args: list[str]) -> int:
-    configure_logging(logging.WARNING, settings.log_file)
+    configure_logging(logging.WARNING, settings.log_file, suffix="review")
     days = int(args[0]) if args else DAYS
     with SessionLocal() as db:
         review = weekly_review(db, PriceService(db), date.today(), days)

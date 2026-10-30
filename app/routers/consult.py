@@ -1,7 +1,9 @@
+import logging
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -12,7 +14,6 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
-from app.routers.trades import next_untagged
 from app.services.chart_data import decision_chart
 from app.services.consult import (
     apply_record,
@@ -34,9 +35,11 @@ from app.services.llm.keywords import suggest_tags
 from app.services.market.prices import PriceService
 from app.services.recompute import track_skipped
 from app.services.scorecard import ACTIONS, build_scorecard, judged_from_decision
+from app.services.tagging import count_untagged, next_untagged
 from app.services.weekly import weekly_review
 from app.web import templates
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 DB = Annotated[Session, Depends(get_db)]
 TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
@@ -58,18 +61,40 @@ def _get(db: Session, decision_id: int) -> Decision:
 
 
 def _resume(db: Session, d: Decision) -> tuple[date | None, str | None]:
-    """전에 시작한 상담을 오늘 열면 결정일·지표를 오늘 기준으로 옮긴다. (원래 시작일, 시세 오류)."""
+    """전에 시작한 상담을 오늘 이어간다: 결정일·지표를 오늘 기준으로. (원래 시작일, 시세 오류).
+
+    보기만 하는 GET에서는 부르지 않는다. 상담 시작 버튼·대화·폼 제출·'이어가기' 버튼처럼
+    계속하겠다는 동작에서만 부른다.
+    """
     today = date.today()
     if not needs_resume(d, today):
         return None, None
     try:
         ctx = snapshot_context(db, d.ticker, d.side, PriceService(db), today)
-    except ValueError as e:
+    except Exception as e:  # 시세 공급자 오류는 종류가 다양하다. 전에 본 상황으로 계속한다
+        log.warning("consult %s resume: 시세를 못 받아 전 스냅샷 유지 (%s)", d.id, e)
         db.rollback()
-        return None, f"{e} 전에 본 상황 그대로 이어갑니다."
+        return None, f"시세를 받지 못했어요 ({e}). 전에 본 상황 그대로 이어갑니다."
     started = resume_consult(d, ctx, today)
     db.commit()
     return started, None
+
+
+def _talk(request: Request, db: Session, d: Decision, **extra: Any) -> HTMLResponse:
+    """판정 전 상담 화면."""
+    suggested, emotion = suggest_tags(d.reason_text or "", d.side)
+    ctx = {
+        "d": d,
+        "messages": visible_messages(d),
+        "llm_enabled": _llm() is not None,
+        "suggested": suggested,
+        "suggested_emotion": emotion,
+        "stale": needs_resume(d, date.today()),  # 전에 시작한 상담: '오늘 기준으로 이어가기' 안내
+        "resumed_from": None,
+        "error": None,
+        **extra,
+    }
+    return templates.TemplateResponse(request, "consult/talk.html", ctx)
 
 
 def _num(raw: str) -> float | None:
@@ -90,17 +115,15 @@ def consult_home(
         select(Decision).where(Decision.source == "consult").order_by(Decision.id.desc()).limit(20)
     ).all()
     fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0
-    untagged = db.scalar(
-        select(func.count()).select_from(Decision).where(Decision.tagged_at.is_(None))
-    )
+    untagged = count_untagged(db)
     return templates.TemplateResponse(
         request,
         "consult/home.html",
         {
             "recent": recent,
             "fill_count": fill_count,
-            "untagged": untagged or 0,
-            "tag_next": next_untagged(db) if (untagged or 0) >= TAG_NUDGE_MIN else None,
+            "untagged": untagged,
+            "tag_next": next_untagged(db) if untagged >= TAG_NUDGE_MIN else None,
             "tag_queue": True,
             "llm_enabled": _llm() is not None,
             "ticker": ticker,
@@ -123,6 +146,7 @@ def consult_start(
     if not TICKER.match(symbol):
         return consult_home(request, db, ticker, side, error="티커 형식이 아닙니다 (예: IONQ)")
     if existing := open_consult(db, symbol, side):
+        _resume(db, existing)  # 며칠 전 상담이면 오늘 기준으로 옮긴 뒤 이어간다
         return RedirectResponse(f"/consult/{existing.id}", status_code=303)
     try:
         d = start_consult(db, symbol, PriceService(db), side)
@@ -143,21 +167,7 @@ def consult_page(
 ):
     d = _get(db, decision_id)
     if d.verdict is None:
-        resumed, error = _resume(db, d)
-        suggested, emotion = suggest_tags(d.reason_text or "", d.side)
-        return templates.TemplateResponse(
-            request,
-            "consult/talk.html",
-            {
-                "d": d,
-                "messages": visible_messages(d),
-                "llm_enabled": _llm() is not None,
-                "suggested": suggested,
-                "suggested_emotion": emotion,
-                "resumed_from": resumed,
-                "error": error,
-            },
-        )
+        return _talk(request, db, d, error=error, resumed_from=notice)
     detail = d.verdict_detail or {}
     ids = [m["id"] for m in detail.get("matches", [])]
     by_id = {x.id: x for x in db.scalars(select(Decision).where(Decision.id.in_(ids)))}
@@ -177,6 +187,18 @@ def consult_page(
             "VERDICTS": VERDICTS,
         },
     )
+
+
+@router.post("/consult/{decision_id}/resume")
+def consult_resume(db: DB, decision_id: int):
+    """며칠 전에 시작한 상담을 오늘 기준으로 이어간다 (상담 화면·정리 화면의 '이어가기')."""
+    d = _get(db, decision_id)
+    if d.verdict is not None:
+        return RedirectResponse(f"/consult/{d.id}", status_code=303)
+    started, error = _resume(db, d)
+    params = {"notice": started.isoformat()} if started else {"error": error} if error else {}
+    query = f"?{urlencode(params)}" if params else ""
+    return RedirectResponse(f"/consult/{d.id}{query}", status_code=303)
 
 
 @router.post("/consult/{decision_id}/delete")
@@ -257,7 +279,7 @@ def consult_form(
     d = _get(db, decision_id)
     if d.verdict is not None:
         return RedirectResponse(f"/consult/{d.id}", status_code=303)
-    _resume(db, d)
+    resumed, resume_error = _resume(db, d)
     base = {
         "reason_tags": reasons or ["unknown"],
         "emotion": emotion,
@@ -279,20 +301,20 @@ def consult_form(
             )
     except ValidationError as e:
         suggested, emo = suggest_tags(reason_text, d.side)
-        return templates.TemplateResponse(
+        error_text = f"입력값을 확인하세요: {e.errors()[0]['msg']}"
+        if resume_error:
+            error_text = f"{resume_error} {error_text}"
+        response = _talk(
             request,
-            "consult/talk.html",
-            {
-                "d": d,
-                "messages": visible_messages(d),
-                "llm_enabled": _llm() is not None,
-                "suggested": suggested,
-                "suggested_emotion": emo,
-                "resumed_from": None,
-                "error": f"입력값을 확인하세요: {e.errors()[0]['msg']}",
-            },
-            status_code=422,
+            db,
+            d,
+            suggested=[*(reasons or []), *suggested],
+            suggested_emotion=emotion if emotion != "unknown" else emo,
+            resumed_from=resumed.isoformat() if resumed else None,
+            error=error_text,
         )
+        response.status_code = 422
+        return response
     apply_record(d, record, reason_text)
     judge(db, d)
     db.commit()

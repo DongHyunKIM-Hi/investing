@@ -102,3 +102,7 @@ a[role="button"].small { padding: .2rem .6rem; font-size: .8rem; }
 .tag-nudge { margin-bottom: 1.5rem; }
 .tag-nudge summary { font-size: .95rem; }
 .tag-nudge article { margin-bottom: .8rem; }
+
+/* 상담: 며칠 전에 시작한 상담 안내 */
+form.resume { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+form.resume button { width: auto; margin: 0; }

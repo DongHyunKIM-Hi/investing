@@ -178,6 +178,7 @@ def _sell_plan_returns(db, sells: list[Decision]) -> dict[int, dict[str, float |
             ):
                 if base and last is not None and sold_on < end <= last:
                     row[key] = (value_at(s, end) or 0) / base - 1
+                    row[f"{key}_on"] = end.toordinal()  # 이 기준으로 승패가 확정된 날
             row["horizon"] = float(horizon)
         out[d.id] = row
     return out
@@ -222,12 +223,14 @@ def horizon(db, sells: list[Decision]) -> None:
         hist = []
         for d in sells:
             base = case_from_decision(d)
-            v = rets.get(d.id, {}).get(c)
-            hist.append(
-                replace(base, win=v <= 0, ret=-v)
-                if v is not None
-                else replace(base, win=None, ret=None, closed_on=None)
-            )
+            r = rets.get(d.id, {})
+            v = r.get(c)
+            if v is None:
+                hist.append(replace(base, win=None, ret=None, closed_on=None))
+                continue
+            # 확정일도 그 기준의 날로: 판정 시점에 아직 모르던 결과를 쓰지 않도록
+            on = date.fromordinal(int(r[f"{c}_on"])) if f"{c}_on" in r else base.closed_on
+            hist.append(replace(base, win=v <= 0, ret=-v, closed_on=on))
         bt = backtest(hist)
         sc, by = score(bt), summarize(bt)
         brier = f"{sc.brier:.3f}" if sc.brier is not None else "–"

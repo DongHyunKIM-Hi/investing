@@ -34,7 +34,7 @@ URGENT = 2  # watch.urgency 가 이 값 이하(high·good·mid)면 출력
 
 
 def main(only: list[str]) -> int:
-    configure_logging(logging.WARNING, settings.log_file)
+    configure_logging(logging.WARNING, settings.log_file, suffix="recompute")
     with SessionLocal() as db:
         tickers = [t.upper() for t in only] or list(db.scalars(select(Fill.ticker).distinct()))
         prices = PriceService(db)

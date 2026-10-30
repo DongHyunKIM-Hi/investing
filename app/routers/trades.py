@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -23,6 +23,7 @@ from app.services.jobs import RECOMPUTE, record_run
 from app.services.manual import parse_manual_fill, record_fill, remove_fill
 from app.services.market.prices import PriceService
 from app.services.recompute import recompute_tickers, track_skipped
+from app.services.tagging import count_untagged, next_untagged, untagged_filter
 from app.taxonomy import EMOTIONS, reasons_for
 from app.web import templates
 
@@ -54,9 +55,7 @@ def list_trades(request: Request, db: DB, ticker: str = "", side: str = "", stat
     if status in STATUSES:
         # 보유 여부는 outcome JSON 안에 있어 파이썬에서 거른다 (1인용이라 전체 건수가 작다)
         decisions = [d for d in decisions if (d.outcome or {}).get("status") in STATUSES[status]]
-    untagged = db.scalar(
-        select(func.count()).select_from(Decision).where(Decision.tagged_at.is_(None))
-    )
+    untagged = count_untagged(db)
     tickers = db.scalars(select(Decision.ticker).distinct().order_by(Decision.ticker)).all()
     loose = find_loose((d for d in decisions if d.source == "consult"), date.today()).count
     return templates.TemplateResponse(
@@ -231,21 +230,10 @@ def recompute_all(request: Request, db: DB):
     )
 
 
-def next_untagged(db: Session, exclude_id: int | None = None) -> Decision | None:
-    """이유가 비어 있는 결정 중 가장 최근 것 하나 (홈·저장 뒤 이어서 태깅할 카드)."""
-    q = select(Decision).where(Decision.tagged_at.is_(None))
-    if exclude_id is not None:
-        q = q.where(Decision.id != exclude_id)
-    return db.scalars(q.order_by(Decision.decided_on.desc(), Decision.id.desc()).limit(1)).first()
-
-
 @router.get("/tagging", response_class=HTMLResponse)
 def tagging(request: Request, db: DB):
     decisions = db.scalars(
-        select(Decision)
-        .where(Decision.tagged_at.is_(None))
-        .order_by(Decision.decided_on.desc())
-        .limit(30)
+        select(Decision).where(untagged_filter()).order_by(Decision.decided_on.desc()).limit(30)
     ).all()
     return templates.TemplateResponse(request, "trades/tagging.html", {"decisions": decisions})
 
@@ -346,16 +334,14 @@ def save_tags(
     db.commit()
     if not queue:
         return templates.TemplateResponse(request, "trades/_tagged.html", {"d": decision})
-    remaining = db.scalar(
-        select(func.count()).select_from(Decision).where(Decision.tagged_at.is_(None))
-    )
+    remaining = count_untagged(db)
     return templates.TemplateResponse(
         request,
         "trades/_tag_queue.html",
         {
             "saved": decision,
             "tag_next": next_untagged(db),
-            "untagged": remaining or 0,
+            "untagged": remaining,
             "tag_queue": True,
         },
     )

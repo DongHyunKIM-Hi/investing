@@ -49,7 +49,7 @@ sh scripts/restore.sh data/backups/ggeol-XXXX.sql.gz --yes   # 덤프로 되돌�
 docker compose --profile app up -d --build      # db + app (http://localhost:8000, /health)
 curl -s localhost:8000/health                   # DB 연결, 마지막 재계산 시각, 사흘 넘게 안 돌았으면 recompute_stale=true
 ```
-앱과 스크립트 로그는 `LOG_FILE`을 주면 그 파일에도 쌓입니다 (컨테이너는 `/srv/data/logs/app.log`, 5MB×5 회전). 로컬은 `.env`에 `LOG_FILE=data/logs/app.log`.
+앱 로그는 `LOG_FILE`을 주면 그 파일에도 쌓이고(컨테이너는 `/srv/data/logs/app.log`, 5MB×5 회전), recompute·review 스크립트는 옆 파일(`app.recompute.log`·`app.review.log`)에 씁니다. 로컬은 `.env`에 `LOG_FILE=data/logs/app.log` (프로젝트 기준 상대 경로).
 
 외부에서 접속할 거면 앞에 HTTPS 리버스 프록시(Caddy·nginx)를 두고 `.env`의 비밀값을 바꾸세요. 로그인은 비밀번호 하나짜리 세션 인증이라 1인용을 전제로 합니다.
 

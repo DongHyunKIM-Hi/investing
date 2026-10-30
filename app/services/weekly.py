@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Decision
@@ -11,6 +11,7 @@ from app.services.holdings import watches
 from app.services.market.prices import PriceService
 from app.services.review import DAYS, Review, build_review
 from app.services.scorecard import judged_from_decision
+from app.services.tagging import count_untagged
 
 
 def weekly_review(db: Session, prices: PriceService, today: date, days: int = DAYS) -> Review:
@@ -27,7 +28,5 @@ def weekly_review(db: Session, prices: PriceService, today: date, days: int = DA
         )
         if (d.outcome or {}).get("status") == "closed"
     ]
-    untagged = db.scalar(
-        select(func.count()).select_from(Decision).where(Decision.tagged_at.is_(None))
-    )
-    return build_review(judged, buys, watches(db, prices, today), untagged or 0, today, days)
+    untagged = count_untagged(db)
+    return build_review(judged, buys, watches(db, prices, today), untagged, today, days)
