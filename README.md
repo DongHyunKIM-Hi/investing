@@ -1,5 +1,7 @@
 # 껄무새 탈출
 
+[![ci](https://github.com/DongHyunKIM-Hi/investing/actions/workflows/ci.yml/badge.svg)](https://github.com/DongHyunKIM-Hi/investing/actions/workflows/ci.yml)
+
 "그때 살걸, 그때 팔걸"을 반복하는 개인 투자자를 위한 1인용 매매 상담 도구입니다. 사고팔기 **전에** 이유와 계획을 말로 남기고, 그 이유·감정·시장 상황이 비슷했던 **내 과거 매매의 승률**로 추천·비추천을 받습니다. 미국 주식만 다룹니다.
 
 - 매수 전 상담: 왜 사는지, 목표가·손절가·기간 → 비슷한 과거 매수 Top-K 승률 → 추천 / 신중 / 비추천 / 데이터 부족

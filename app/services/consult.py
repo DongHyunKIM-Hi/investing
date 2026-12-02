@@ -251,12 +251,23 @@ def chat(db: Session, d: Decision, llm: ConsultLLM, user_text: str) -> bool:
         if turn.tool_use_id is None:
             return False
         if turn.record is not None:
-            done = tool_result(turn.tool_use_id, "기록했습니다. 판정 화면으로 이동합니다.")
+            done = tool_result(
+                turn.tool_use_id,
+                "기록했습니다. 판정 화면으로 이동합니다.",
+                extra_ids=turn.extra_tool_ids,
+            )
             _append(db, d, "user", done)
             apply_record(d, turn.record)
             judge(db, d)
             return True
-        _append(db, d, "user", tool_result(turn.tool_use_id, turn.error or "잘못된 입력", True))
+        _append(
+            db,
+            d,
+            "user",
+            tool_result(
+                turn.tool_use_id, turn.error or "잘못된 입력", True, extra_ids=turn.extra_tool_ids
+            ),
+        )
     raise ConsultError("기록 형식이 계속 맞지 않아요. 아래 폼으로 직접 입력해 주세요.")
 
 

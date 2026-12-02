@@ -101,6 +101,34 @@ def test_to_turn_invalid_record_reports_error():
     assert tool_result("t", turn.error, True)[0]["is_error"] is True
 
 
+def test_to_turn_parallel_tool_use_answers_every_block():
+    """한 턴에 tool_use가 2개 와도 전부 tool_result를 받아야 다음 호출이 400이 안 난다."""
+    good_input = {
+        "reason_tags": ["theme"],
+        "emotion": "fomo",
+        "conviction": 4,
+        "target_price": 45,
+        "stop_price": None,
+        "horizon_days": 30,
+        "reason_summary": "양자 테마 급등",
+    }
+    turn = to_turn(
+        [
+            {"type": "tool_use", "id": "t1", "name": "record_decision", "input": good_input},
+            {"type": "tool_use", "id": "t2", "name": "record_decision", "input": good_input},
+        ]
+    )
+    assert turn.record is not None and turn.tool_use_id == "t1"
+    assert turn.extra_tool_ids == ("t2",)
+    results = tool_result("t1", "기록했습니다", extra_ids=turn.extra_tool_ids)
+    assert [(r["tool_use_id"], r["is_error"]) for r in results] == [("t1", False), ("t2", True)]
+
+
+def test_to_turn_unknown_tool_is_errored_not_dropped():
+    turn = to_turn([{"type": "tool_use", "id": "t9", "name": "other_tool", "input": {}}])
+    assert turn.record is None and turn.tool_use_id == "t9" and turn.error
+
+
 def test_prompt_and_tool_use_taxonomy_keys():
     schema = RECORD_TOOL["input_schema"]["properties"]
     assert schema["reason_tags"]["items"]["enum"] == list(BUY_REASONS)

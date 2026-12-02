@@ -23,6 +23,7 @@ dev = [
     "pandas-stubs>=3.0.5.260914",
     "pyright>=1.1.414",
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
     "ruff>=0.17.1",
 ]
 

@@ -83,7 +83,8 @@ async def http_error(request: Request, exc: HTTPException):
 
 @app.exception_handler(Exception)
 async def server_error(request: Request, exc: Exception):
+    # 상세(DB 호스트·사용자명 등이 섞일 수 있음)는 로그에만 — /health와 같은 원칙
     log.exception("unhandled error: %s %s", request.method, request.url.path)
     return templates.TemplateResponse(
-        request, "error.html", {"status": 500, "message": str(exc)}, status_code=500
+        request, "error.html", {"status": 500, "message": None}, status_code=500
     )
