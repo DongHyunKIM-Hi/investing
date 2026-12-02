@@ -16,6 +16,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --frozen
+      - run: shellcheck --severity=warning scripts/*.sh
       - run: uv run ruff check app tests scripts
       - run: uv run ruff format --check app tests scripts
       - run: uv run pyright
