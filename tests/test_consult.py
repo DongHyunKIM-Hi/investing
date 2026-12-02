@@ -107,3 +107,28 @@ def test_prompt_and_tool_use_taxonomy_keys():
     assert "momentum_chase: 급등 추격" in SYSTEM_PROMPT and "{" not in SYSTEM_PROMPT
     text = situation_text("IONQ", CTX)
     assert "$30.00" in text and "+22.0%" in text
+
+
+def test_resume_moves_decision_to_today_and_keeps_first_start_date():
+    from datetime import date as _date
+
+    from app.models import Decision
+    from app.services.consult import needs_resume, resume_consult
+
+    d = Decision(ticker="IONQ", side="buy", source="consult", decided_on=_date(2026, 10, 27))
+    d.context = {"last_close": 30.0, "as_of": "2026-10-26"}
+    assert not needs_resume(d, _date(2026, 10, 27))
+    assert needs_resume(d, _date(2026, 10, 29))
+
+    started = resume_consult(d, {"last_close": 33.0, "as_of": "2026-10-28"}, _date(2026, 10, 29))
+    assert started == _date(2026, 10, 27)
+    assert d.decided_on == _date(2026, 10, 29)
+    assert d.context == {"last_close": 33.0, "as_of": "2026-10-28", "started_on": "2026-10-27"}
+
+    # 또 다른 날 이어가도 처음 시작일은 그대로
+    started = resume_consult(d, {"last_close": 31.0}, _date(2026, 11, 2))
+    ctx = d.context or {}
+    assert started == _date(2026, 10, 27)
+    assert ctx["started_on"] == "2026-10-27"
+    assert "이 상담은 2026-10-27에 시작해" in situation_text("IONQ", ctx)
+    assert "시작해" not in situation_text("IONQ", CTX)

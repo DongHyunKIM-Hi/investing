@@ -1,7 +1,10 @@
+from datetime import date
+
 from fastapi.templating import Jinja2Templates
 from jinja2 import Undefined
 
 from app.config import ROOT_DIR
+from app.services.review import override_text
 from app.taxonomy import BUY_REASONS, EMOTIONS, SELL_REASONS, reasons_for
 
 
@@ -24,5 +27,10 @@ templates = Jinja2Templates(directory=ROOT_DIR / "app" / "templates")
 templates.env.filters["pct"] = pct
 templates.env.filters["tone"] = tone
 templates.env.globals.update(
-    BUY_REASONS=BUY_REASONS, SELL_REASONS=SELL_REASONS, EMOTIONS=EMOTIONS, reasons_for=reasons_for
+    BUY_REASONS=BUY_REASONS,
+    SELL_REASONS=SELL_REASONS,
+    EMOTIONS=EMOTIONS,
+    reasons_for=reasons_for,
+    override_text=override_text,
+    today=date.today,
 )

@@ -1,37 +1,51 @@
+import logging
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Annotated
+from typing import Annotated, Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import Decision
+from app.models import Decision, Fill
+from app.services.chart_data import decision_chart
 from app.services.consult import (
     apply_record,
     chat,
     held_tickers,
     judge,
+    needs_resume,
+    open_consult,
+    resume_consult,
+    snapshot_context,
     start_consult,
     visible_messages,
 )
 from app.services.engine.backtest import backtest, summarize
 from app.services.engine.case import case_from_decision
-from app.services.engine.verdict import VERDICTS
+from app.services.engine.verdict import EARLY_EXIT, VERDICTS
 from app.services.llm.consult import ConsultError, Record, RecordInput, SellRecordInput, get_llm
 from app.services.llm.keywords import suggest_tags
 from app.services.market.prices import PriceService
 from app.services.recompute import track_skipped
+from app.services.scorecard import ACTIONS, build_scorecard, judged_from_decision
+from app.services.tagging import count_untagged, next_untagged
+from app.services.weekly import weekly_review
 from app.web import templates
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 DB = Annotated[Session, Depends(get_db)]
 TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 USER_ACTIONS = {"executed", "skipped", "pending"}
+NOTE_MAX = 300  # 판정을 거스른 이유 한 줄
+TAG_NUDGE_MIN = 5  # 이유 없는 결정이 이만큼 쌓이면 홈에서 바로 태깅 카드를 보여준다
 SIDES = {"buy", "sell"}
 
 
@@ -44,6 +58,43 @@ def _get(db: Session, decision_id: int) -> Decision:
     if d is None or d.source != "consult":
         raise HTTPException(404)
     return d
+
+
+def _resume(db: Session, d: Decision) -> tuple[date | None, str | None]:
+    """전에 시작한 상담을 오늘 이어간다: 결정일·지표를 오늘 기준으로. (원래 시작일, 시세 오류).
+
+    보기만 하는 GET에서는 부르지 않는다. 상담 시작 버튼·대화·폼 제출·'이어가기' 버튼처럼
+    계속하겠다는 동작에서만 부른다.
+    """
+    today = date.today()
+    if not needs_resume(d, today):
+        return None, None
+    try:
+        ctx = snapshot_context(db, d.ticker, d.side, PriceService(db), today)
+    except Exception as e:  # 시세 공급자 오류는 종류가 다양하다. 전에 본 상황으로 계속한다
+        log.warning("consult %s resume: 시세를 못 받아 전 스냅샷 유지 (%s)", d.id, e)
+        db.rollback()
+        return None, f"시세를 받지 못했어요 ({e}). 전에 본 상황 그대로 이어갑니다."
+    started = resume_consult(d, ctx, today)
+    db.commit()
+    return started, None
+
+
+def _talk(request: Request, db: Session, d: Decision, **extra: Any) -> HTMLResponse:
+    """판정 전 상담 화면."""
+    suggested, emotion = suggest_tags(d.reason_text or "", d.side)
+    ctx = {
+        "d": d,
+        "messages": visible_messages(d),
+        "llm_enabled": _llm() is not None,
+        "suggested": suggested,
+        "suggested_emotion": emotion,
+        "stale": needs_resume(d, date.today()),  # 전에 시작한 상담: '오늘 기준으로 이어가기' 안내
+        "resumed_from": None,
+        "error": None,
+        **extra,
+    }
+    return templates.TemplateResponse(request, "consult/talk.html", ctx)
 
 
 def _num(raw: str) -> float | None:
@@ -63,14 +114,22 @@ def consult_home(
     recent = db.scalars(
         select(Decision).where(Decision.source == "consult").order_by(Decision.id.desc()).limit(20)
     ).all()
+    fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0
+    untagged = count_untagged(db)
     return templates.TemplateResponse(
         request,
         "consult/home.html",
         {
             "recent": recent,
+            "fill_count": fill_count,
+            "untagged": untagged,
+            "tag_next": next_untagged(db) if untagged >= TAG_NUDGE_MIN else None,
+            "tag_queue": True,
+            "llm_enabled": _llm() is not None,
             "ticker": ticker,
             "side": side if side in SIDES else "buy",
             "held": held_tickers(db),
+            "review": weekly_review(db, PriceService(db), date.today()),
             "error": error,
             "VERDICTS": VERDICTS,
         },
@@ -86,6 +145,9 @@ def consult_start(
         raise HTTPException(400)
     if not TICKER.match(symbol):
         return consult_home(request, db, ticker, side, error="티커 형식이 아닙니다 (예: IONQ)")
+    if existing := open_consult(db, symbol, side):
+        _resume(db, existing)  # 며칠 전 상담이면 오늘 기준으로 옮긴 뒤 이어간다
+        return RedirectResponse(f"/consult/{existing.id}", status_code=303)
     try:
         d = start_consult(db, symbol, PriceService(db), side)
     except ValueError as e:
@@ -96,31 +158,59 @@ def consult_start(
 
 
 @router.get("/consult/{decision_id}", response_class=HTMLResponse)
-def consult_page(request: Request, db: DB, decision_id: int):
+def consult_page(
+    request: Request,
+    db: DB,
+    decision_id: int,
+    error: str | None = None,
+    notice: str | None = None,
+):
     d = _get(db, decision_id)
     if d.verdict is None:
-        suggested, emotion = suggest_tags(d.reason_text or "", d.side)
-        return templates.TemplateResponse(
-            request,
-            "consult/talk.html",
-            {
-                "d": d,
-                "messages": visible_messages(d),
-                "llm_enabled": _llm() is not None,
-                "suggested": suggested,
-                "suggested_emotion": emotion,
-                "error": None,
-            },
-        )
+        return _talk(request, db, d, error=error, resumed_from=notice)
     detail = d.verdict_detail or {}
     ids = [m["id"] for m in detail.get("matches", [])]
     by_id = {x.id: x for x in db.scalars(select(Decision).where(Decision.id.in_(ids)))}
     matches = [(m, by_id[m["id"]]) for m in detail.get("matches", []) if m["id"] in by_id]
+    fills = sorted(d.fills, key=lambda f: (f.trade_date, f.seq, f.id))
     return templates.TemplateResponse(
         request,
         "consult/verdict.html" if d.side == "buy" else "consult/sell_verdict.html",
-        {"d": d, "detail": detail, "matches": matches, "VERDICTS": VERDICTS},
+        {
+            "d": d,
+            "detail": detail,
+            "matches": matches,
+            "fills": fills,
+            "chart": decision_chart(db, d, PriceService(db), date.today()),
+            "error": error,
+            "notice": notice,
+            "VERDICTS": VERDICTS,
+        },
     )
+
+
+@router.post("/consult/{decision_id}/resume")
+def consult_resume(db: DB, decision_id: int):
+    """며칠 전에 시작한 상담을 오늘 기준으로 이어간다 (상담 화면·정리 화면의 '이어가기')."""
+    d = _get(db, decision_id)
+    if d.verdict is not None:
+        return RedirectResponse(f"/consult/{d.id}", status_code=303)
+    started, error = _resume(db, d)
+    params = {"notice": started.isoformat()} if started else {"error": error} if error else {}
+    query = f"?{urlencode(params)}" if params else ""
+    return RedirectResponse(f"/consult/{d.id}{query}", status_code=303)
+
+
+@router.post("/consult/{decision_id}/delete")
+def consult_delete(db: DB, decision_id: int, next: Annotated[str, Form()] = ""):
+    """잘못 시작했거나 그만둔 상담을 지운다. 실제 체결이 붙은 결정은 매매 기록이므로 못 지운다."""
+    d = _get(db, decision_id)
+    if d.fills:
+        raise HTTPException(400, "체결이 연결된 상담은 지울 수 없어요.")
+    db.delete(d)
+    db.commit()
+    back = next if next.startswith("/trades/") else "/consult"
+    return RedirectResponse(back, status_code=303)
 
 
 @router.post("/consult/{decision_id}/chat", response_class=HTMLResponse)
@@ -130,6 +220,7 @@ def consult_chat(request: Request, db: DB, decision_id: int, message: Annotated[
     text = message.strip()
     if llm is None or d.verdict is not None or not text:
         raise HTTPException(400)
+    _resume(db, d)
     try:
         done = chat(db, d, llm, text)
     except ConsultError as e:
@@ -188,6 +279,7 @@ def consult_form(
     d = _get(db, decision_id)
     if d.verdict is not None:
         return RedirectResponse(f"/consult/{d.id}", status_code=303)
+    resumed, resume_error = _resume(db, d)
     base = {
         "reason_tags": reasons or ["unknown"],
         "emotion": emotion,
@@ -209,19 +301,20 @@ def consult_form(
             )
     except ValidationError as e:
         suggested, emo = suggest_tags(reason_text, d.side)
-        return templates.TemplateResponse(
+        error_text = f"입력값을 확인하세요: {e.errors()[0]['msg']}"
+        if resume_error:
+            error_text = f"{resume_error} {error_text}"
+        response = _talk(
             request,
-            "consult/talk.html",
-            {
-                "d": d,
-                "messages": visible_messages(d),
-                "llm_enabled": _llm() is not None,
-                "suggested": suggested,
-                "suggested_emotion": emo,
-                "error": f"입력값을 확인하세요: {e.errors()[0]['msg']}",
-            },
-            status_code=422,
+            db,
+            d,
+            suggested=[*(reasons or []), *suggested],
+            suggested_emotion=emotion if emotion != "unknown" else emo,
+            resumed_from=resumed.isoformat() if resumed else None,
+            error=error_text,
         )
+        response.status_code = 422
+        return response
     apply_record(d, record, reason_text)
     judge(db, d)
     db.commit()
@@ -239,10 +332,17 @@ def consult_rejudge(db: DB, decision_id: int):
 
 
 @router.post("/consult/{decision_id}/action")
-def consult_action(db: DB, decision_id: int, action: Annotated[str, Form()]):
+def consult_action(
+    db: DB,
+    decision_id: int,
+    action: Annotated[str, Form()],
+    note: Annotated[str, Form()] = "",
+    next: Annotated[str, Form()] = "",
+):
     d = _get(db, decision_id)
     if action not in USER_ACTIONS:
         raise HTTPException(400)
+    d.action_note = note.strip()[:NOTE_MAX] or None
     if not d.fills:  # CSV로 실제 체결이 연결된 뒤에는 '샀음'이 사실이므로 바꾸지 않는다
         d.user_action = action
         if action == "skipped":
@@ -251,7 +351,11 @@ def consult_action(db: DB, decision_id: int, action: Annotated[str, Form()]):
         elif (d.outcome or {}).get("status") == "skipped":
             d.outcome = None
     db.commit()
-    return RedirectResponse(f"/consult/{d.id}", status_code=303)
+    # '샀어요/팔았어요'를 고르면 체결을 바로 적을 수 있게 그 칸으로 내려간다
+    if next.startswith("/trades/"):  # 정리 화면에서 왔으면 그리로
+        return RedirectResponse(next, status_code=303)
+    anchor = "#fills" if action == "executed" and not d.fills else ""
+    return RedirectResponse(f"/consult/{d.id}{anchor}", status_code=303)
 
 
 @router.get("/backtest", response_class=HTMLResponse)
@@ -259,6 +363,12 @@ def backtest_page(request: Request, db: DB):
     decisions = db.scalars(select(Decision)).all()
     rows = backtest([case_from_decision(d) for d in decisions if d.side == "buy"])
     sell_rows = backtest([case_from_decision(d) for d in decisions if d.side == "sell"])
+    # 상담 성적표: 당시 화면에 떴던 판정(verdict, 그때 데이터로 고정) vs 실제 결과
+    consults = [d for d in decisions if d.source == "consult"]
+    judged = [judged_from_decision(d) for d in consults if d.verdict]
+    unfinished = sorted(
+        (d for d in consults if d.verdict is None), key=lambda d: (d.decided_on, d.id), reverse=True
+    )
     return templates.TemplateResponse(
         request,
         "consult/backtest.html",
@@ -266,6 +376,10 @@ def backtest_page(request: Request, db: DB):
             "rows": rows,
             "summary": summarize(rows),
             "sell_summary": summarize(sell_rows),
+            "cards": [build_scorecard(judged, side) for side in ("buy", "sell")],
+            "unfinished": unfinished,
             "VERDICTS": VERDICTS,
+            "ACTIONS": ACTIONS,
+            "EARLY_EXIT": EARLY_EXIT,
         },
     )

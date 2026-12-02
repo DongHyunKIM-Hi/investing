@@ -1,5 +1,23 @@
 {% extends "base.html" %}
 {% block content %}
+{% if fill_count == 0 and not recent %}
+<article>
+  <header><strong>처음이시죠? 세 단계면 돼요</strong></header>
+  <ol class="start-steps">
+    <li><a href="/trades/import">증권사 체결내역 CSV를 가져오세요.</a> 과거 매매가 '내 전적'이 돼요. 매수·매도가 모두 들어 있을수록 좋아요.</li>
+    <li><a href="/trades/tagging">그때 왜 샀는지 태깅하세요.</a> 기억나는 만큼만. 이게 있어야 "비슷한 이유로 샀을 때 내 승률"이 나와요.</li>
+    <li>다음 매매부터는 사기 전·팔기 전에 아래에서 상담을 시작하세요. 쓸수록 판정이 정확해져요.</li>
+  </ol>
+  <p class="muted"><small>{% if llm_enabled %}Claude와 대화로 상담해요.{% else %}.env에 ANTHROPIC_API_KEY를 넣으면 Claude와 대화로 상담할 수 있어요. 지금은 폼으로 기록해요.{% endif %}</small></p>
+</article>
+{% elif tag_next %}
+<details class="tag-nudge" open>
+  <summary><strong>이유가 비어 있는 과거 결정 {{ untagged }}건</strong> <small class="muted">· 태깅하면 판정에 쓰는 표본이 늘어요. 기억나는 만큼만, 모르면 그냥 저장.</small></summary>
+  <div id="tag-queue">{% with saved = None %}{% include "trades/_tag_queue.html" %}{% endwith %}</div>
+</details>
+{% elif untagged %}
+<p class="muted"><small>이유가 비어 있는 과거 결정이 {{ untagged }}건 있어요. <a href="/trades/tagging">태깅</a>하면 판정에 쓰는 표본이 늘어요.</small></p>
+{% endif %}
 <hgroup>
   <h2>사고팔기 전에, 한 번만</h2>
   <p>어떤 종목을 사거나 팔려고 하세요? 지금 상황을 확인하고 이유와 계획을 기록해요.</p>
@@ -22,6 +40,33 @@
     <button class="outline secondary">{{ t }} <small>{{ "%g"|format(qty) }}주</small></button></form>
   {% endfor %}
 </div>
+{% endif %}
+
+{% if not review.empty %}
+<article class="review">
+  <header><strong>지난 7일</strong> <small class="muted">{{ review.since }} ~ {{ review.until }}</small></header>
+  <ul>
+    {% if review.consults %}
+    <li>상담 {{ review.consults|length }}건:
+      {% for k, n in review.by_verdict.items() if n %}<span class="verdict-badge {{ k }}">{{ VERDICTS[k] }} {{ n }}</span> {% endfor %}
+      <small class="muted">{% for k, n in review.by_action.items() if n %}{{ {"executed": "실행", "skipped": "보류", "pending": "미정"}[k] }} {{ n }}{{ " · " if not loop.last }}{% endfor %}</small>
+    </li>
+    {% endif %}
+    {% for j in review.overrides %}
+    <li class="override"><a href="/consult/{{ j.id }}"><strong>{{ j.ticker }}</strong></a> {{ j.decided_on }}: {{ override_text(j) }}
+      {% if j.result is not none %}<span class="{{ j.result|tone }}">{{ j.result|pct }}</span>{% endif %}</li>
+    {% endfor %}
+    {% if review.closed %}
+    {% set s = review.closed_stats %}
+    <li>청산 {{ s.n }}건: 수익 {{ s.wins }}건, 중앙값 <span class="{{ s.median_return|tone }}">{{ s.median_return|pct }}</span>
+      <small class="muted">{% for c in review.closed[:5] %}<a href="/trades/{{ c.id }}">{{ c.ticker }}</a> <span class="{{ c.ret|tone }}">{{ c.ret|pct }}</span>{{ " · " if not loop.last }}{% endfor %}</small></li>
+    {% endif %}
+    {% if review.alerts %}
+    <li><a href="/positions">점검할 보유 종목 {{ review.alerts|length }}개</a>:
+      {% for w in review.alerts %}<strong>{{ w.ticker }}</strong> <span class="{{ w.position_return|tone }}">{{ w.position_return|pct }}</span>{{ ", " if not loop.last }}{% endfor %}</li>
+    {% endif %}
+  </ul>
+</article>
 {% endif %}
 
 {% if recent %}

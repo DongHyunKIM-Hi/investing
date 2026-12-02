@@ -28,6 +28,8 @@ class Case:
     tags: frozenset[str] = frozenset()  # 'unknown' 제외. 비어 있으면 이유를 모르는 것
     emotion: str | None = None  # 'unknown'이면 None
     has_stop: bool | None = None  # 손절 계획 유무. CSV에서 온 결정은 알 수 없음(None)
+    conviction: int | None = None  # 1~5. 상담에서 만든 결정만
+    horizon_days: int | None = None  # 계획한 보유 기간. 매수 상담만
     context: Mapping[str, Any] = field(default_factory=dict)
     # 결과: 청산된 매수만 승패가 있다
     closed_on: date | None = None
@@ -39,6 +41,8 @@ class Case:
     holding_days: int | None = None
     plan: str | None = None  # kept | broken | none. CSV에서 온 결정이나 청산 전이면 None
     side: str = "buy"
+    # 상담 판정을 따랐나. 추천→실행, 비추천→보류만 따진다. 그 외(신중·CSV·미정)는 None
+    followed: bool | None = None
 
     def resolved_before(self, day: date) -> bool:
         """day 시점에 이미 승패가 확정돼 있었는가."""
@@ -54,7 +58,9 @@ def case_from_decision(d: "Decision") -> Case:
     plan: str | None = None
     if d.source != "csv":  # 상담에서 만든 결정만 계획(손절가·기간) 여부를 안다
         has_stop = d.stop_price is not None
-        stop = float(d.stop_price) if d.stop_price is not None else None
+        # 손절가는 상담 당시 가격, outcome의 매수가는 분할 보정된 지금 기준 → 같은 기준으로 맞춘다
+        k = o.get("plan_factor") or 1.0
+        stop = float(d.stop_price) / k if d.stop_price is not None else None
         plan = plan_status(o, stop, d.horizon_days)
     return Case(
         id=d.id,
@@ -63,6 +69,8 @@ def case_from_decision(d: "Decision") -> Case:
         tags=_tags(d),
         emotion=d.emotion if d.emotion and d.emotion != UNKNOWN else None,
         has_stop=has_stop,
+        conviction=d.conviction if d.source != "csv" else None,
+        horizon_days=d.horizon_days if d.source != "csv" else None,
         context=d.context or {},
         closed_on=date.fromisoformat(o["closed_on"]) if closed and o.get("closed_on") else None,
         win=o.get("win") if closed else None,
@@ -72,11 +80,18 @@ def case_from_decision(d: "Decision") -> Case:
         post_exit_20d=o.get("post_exit_20d") if closed else None,
         holding_days=o.get("holding_days") if closed else None,
         plan=plan,
+        followed=_followed(d),
     )
 
 
 def _tags(d: "Decision") -> frozenset[str]:
     return frozenset(t for t in d.reason_tags or [] if t != UNKNOWN)
+
+
+def _followed(d: "Decision") -> bool | None:
+    if d.verdict not in ("recommend", "against") or d.user_action not in ("executed", "skipped"):
+        return None
+    return (d.verdict == "recommend") == (d.user_action == "executed")
 
 
 def sell_case_from_decision(d: "Decision") -> Case:
@@ -99,6 +114,7 @@ def sell_case_from_decision(d: "Decision") -> Case:
         decided_on=d.decided_on,
         tags=_tags(d),
         emotion=d.emotion if d.emotion and d.emotion != UNKNOWN else None,
+        conviction=d.conviction if d.source != "csv" else None,
         context=ctx,
         closed_on=resolved_on,
         win=post <= 0 if post is not None else None,
@@ -106,4 +122,5 @@ def sell_case_from_decision(d: "Decision") -> Case:
         post_exit_20d=post,
         holding_days=o.get("holding_days"),
         side="sell",
+        followed=_followed(d),
     )

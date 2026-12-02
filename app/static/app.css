@@ -38,7 +38,7 @@ ul.patterns li { list-style: none; margin: .3rem 0; }
 .match p { margin-bottom: .4rem; }
 .sim { font-size: .8rem; }
 .actions { display: flex; gap: .6rem; flex-wrap: wrap; }
-.actions form { margin: 0; }
+.actions form, .actions button { margin: 0; width: auto; }
 
 /* 리포트 */
 .bar { display: inline-block; width: 4rem; height: .5rem; margin-right: .4rem; border-radius: 999px;
@@ -55,3 +55,54 @@ ol.mistakes li { margin: .5rem 0; }
 /* 메뉴: 좁은 화면에서 항목 단위로 줄바꿈 (글자 중간에서 끊기지 않게) */
 header nav ul:last-child { flex-wrap: wrap; justify-content: flex-end; }
 header nav li { white-space: nowrap; }
+/* 폰 폭: 브랜드를 윗줄에 따로 두고 메뉴는 왼쪽 정렬로 줄바꿈 (브랜드가 메뉴 줄 사이에 끼지 않게) */
+@media (max-width: 576px) {
+  header nav { flex-direction: column; align-items: flex-start; }
+  header nav ul:last-child { justify-content: flex-start; margin-top: -.6rem; }
+  header nav li { padding-top: .3rem; padding-bottom: .3rem; font-size: .9rem; }
+  header nav li form button { padding: .15rem .55rem; font-size: .8rem; }
+}
+/* 입력 옆 버튼과 도구 모음 버튼은 낱말 중간에서 끊지 않는다 (홈 '상담 시작', 매매 기록 도구 모음) */
+[role="group"] > button, .actions > button, .actions > a[role="button"], .actions > form > button { white-space: nowrap; }
+.toolbar { align-items: center; margin-bottom: .5rem; }
+.toolbar .export { margin-left: auto; white-space: nowrap; }
+
+/* 체결 기록 · 필터 · 삭제 */
+button.small { padding: .2rem .6rem; font-size: .8rem; margin: 0; }
+.filters { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+.filters select { width: auto; margin: 0; }
+.filters button, .filters a[role="button"] { margin: 0; padding: .4rem .9rem; }
+.cancel-consult { margin-top: 1.5rem; }
+.cancel-consult button, .danger-zone button { font-size: .85rem; padding: .3rem .8rem; }
+
+/* 보유 현황 */
+.watch.urgency-0 { border-left: 4px solid #c62828; }
+.watch.urgency-1 { border-left: 4px solid #0f8a4f; }
+.watch.urgency-2 { border-left: 4px solid #f29900; }
+.watch .actions { margin-top: .4rem; }
+.flag.info { border-left-color: #9ca3af; }
+a[role="button"].small { padding: .2rem .6rem; font-size: .8rem; }
+
+.error-detail { white-space: pre-wrap; font-size: .8rem; max-height: 12rem; overflow: auto; }
+.start-steps li { margin: .4rem 0; }
+.verdict-card .headline { font-size: 1.05rem; line-height: 1.5; margin-bottom: 1rem; padding-bottom: .8rem; border-bottom: 1px solid var(--pico-muted-border-color); }
+
+.review ul { margin-bottom: 0; }
+.review li.override { font-weight: 600; }
+.review .verdict-badge { font-size: .75rem; padding: 0 .4rem; }
+.action-form .note { display: block; margin-top: .6rem; }
+.action-form .note input { margin-bottom: 0; }
+.rejudge { margin-top: .6rem; }
+.chart-card { margin: 0 0 1rem; }
+.chart { width: 100%; height: auto; display: block; }
+.chart .axis { font-size: 10px; fill: var(--pico-muted-color); }
+.chart .level { font-size: 10px; }
+
+/* 홈: 미태깅 결정 바로 태깅 */
+.tag-nudge { margin-bottom: 1.5rem; }
+.tag-nudge summary { font-size: .95rem; }
+.tag-nudge article { margin-bottom: .8rem; }
+
+/* 상담: 며칠 전에 시작한 상담 안내 */
+form.resume { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+form.resume button { width: auto; margin: 0; }

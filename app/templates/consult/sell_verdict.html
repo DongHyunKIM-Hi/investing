@@ -10,6 +10,7 @@
 </hgroup>
 
 <article class="verdict-card {{ d.verdict }}">
+  {% if detail.headline %}<p class="headline">{{ detail.headline }}</p>{% endif %}
   <div class="verdict-head">
     <span class="verdict-badge {{ d.verdict }} big">{{ "매도 " if d.verdict in ("recommend", "against") }}{{ VERDICTS[d.verdict] }}</span>
     <div>
@@ -71,11 +72,11 @@
   {% set rose = po.post_exit_20d is not none and po.post_exit_20d > 0 %}
   <article class="match">
     <header>
-      <strong>{{ past.decided_on }} · {{ past.ticker }}</strong>
+      <strong><a href="/trades/{{ past.id }}">{{ past.decided_on }} · {{ past.ticker }}</a></strong>
       <span class="{{ po.post_exit_20d|tone }} result">판 뒤 {{ po.post_exit_20d|pct }} {{ "껄" if rose else "잘 판" }}</span>
     </header>
     <p class="sim muted">유사도 {{ "%.0f"|format(m.similarity * 100) }}%
-      {% set names = {"tags": "이유", "context": "상황", "emotion": "감정", "plan": "계획", "ticker": "종목"} %}
+      {% set names = {"tags": "이유", "context": "상황", "emotion": "감정", "plan": "계획", "ticker": "종목", "conviction": "확신", "horizon": "기간"} %}
       ({% for k, s in m.parts.items() %}{{ names[k] }} {{ "%.0f"|format(s * 100) }}{% if not loop.last %} · {% endif %}{% endfor %})</p>
     <p>{% for t in past.reason_tags %}<span class="tag">{{ SELL_REASONS.get(t, t) }}</span>{% else %}<span class="muted">이유 미기록</span>{% endfor %}
        {% if past.emotion and past.emotion != "unknown" %}<span class="muted">· {{ EMOTIONS[past.emotion] }}</span>{% endif %}</p>
@@ -92,19 +93,32 @@
 </div>
 {% endif %}
 
+{% if chart %}
+<figure class="chart-card">{{ chart|safe }}
+  <figcaption class="muted"><small>종가 흐름 · ▲매수 ▼매도 · 점선은 결정일과 상담 때 적은 목표가·손절가. 캐시된 시세만 그려요.</small></figcaption>
+</figure>
+{% endif %}
 <article>
   <header><strong>그래서, 어떻게 하실 건가요?</strong> <small class="muted">안 판 것도 기록해 두면 나중에 '버틴 게 잘한 건지' 알 수 있어요</small></header>
   {% set labels = {"executed": "팔았어요", "skipped": "안 팔래요", "pending": "고민 중"} %}
-  <div class="actions">
-  {% for key, label in labels.items() %}
-    <form method="post" action="/consult/{{ d.id }}/action">
-      <input type="hidden" name="action" value="{{ key }}">
-      <button class="{{ '' if d.user_action == key else 'outline secondary' }}" {% if d.fills %}disabled{% endif %}>{{ label }}</button>
-    </form>
-  {% endfor %}
-    <form method="post" action="/consult/{{ d.id }}/rejudge"><button class="outline">최신 기록으로 다시 판정</button></form>
-  </div>
-  {% if d.fills %}<small class="muted">CSV 체결 {{ d.fills|length }}건이 이 상담에 연결됐어요.</small>{% endif %}
+  <form method="post" action="/consult/{{ d.id }}/action" class="action-form">
+    <div class="actions">
+    {% for key, label in labels.items() %}
+      <button name="action" value="{{ key }}" class="{{ '' if d.user_action == key else 'outline secondary' }}" {% if d.fills %}disabled{% endif %}>{{ label }}</button>
+    {% endfor %}
+    </div>
+    {% if d.verdict in ("recommend", "against") %}
+    <label class="note">
+      <small class="muted">판정과 다르게 결정한다면, 왜인지 한 줄 (선택). 나중에 '판정을 거스른 매매'의 성적과 함께 보여요.</small>
+      <input name="note" maxlength="300" value="{{ d.action_note or '' }}" placeholder="예: 실적 발표 전이라 일단 들어감" {% if d.fills %}disabled{% endif %}>
+    </label>
+    {% elif d.action_note %}
+    <input type="hidden" name="note" value="{{ d.action_note }}">
+    {% endif %}
+  </form>
+  {% if d.action_note %}<p class="ctx"><strong>내 메모:</strong> {{ d.action_note }}</p>{% endif %}
+  <form method="post" action="/consult/{{ d.id }}/rejudge" class="rejudge"><button class="outline">최신 기록으로 다시 판정</button></form>
+  {% if d.fills %}<small class="muted">체결 {{ d.fills|length }}건이 이 상담에 연결돼 있어요 (아래 '실제 체결' 참고).</small>{% endif %}
   {% set so = d.outcome or {} %}
   {% if d.user_action == "skipped" and so.status == "skipped" %}
   <p class="ctx" style="margin-top:.6rem">
@@ -118,6 +132,18 @@
   {% endif %}
   <small class="muted">판정 시각 {{ detail.judged_at }}</small>
 </article>
+
+{% if d.user_action != "skipped" %}
+{% with next_url="/consult/" ~ d.id %}{% include "trades/_fills.html" %}{% endwith %}
+{% endif %}
+
+{% if not d.fills %}
+<details class="danger-zone">
+  <summary class="muted">이 상담 지우기</summary>
+  <p class="muted"><small>잘못 시작했거나 기록으로 남기지 않을 상담이면 지울 수 있어요. 지우면 되돌릴 수 없어요.</small></p>
+  <form method="post" action="/consult/{{ d.id }}/delete"><button class="outline secondary">상담 기록 삭제</button></form>
+</details>
+{% endif %}
 
 {% if d.messages %}
 <details>

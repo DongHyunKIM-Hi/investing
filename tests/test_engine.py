@@ -138,3 +138,52 @@ def test_backtest_uses_only_prior_trades():
     assert rows[-1].verdict.label == "against"
     summary = summarize(rows)
     assert summary["against"].n == 1 and summary["insufficient"].n == 3
+
+
+def test_backtest_score_brier_and_spread():
+    from app.services.engine.backtest import score
+
+    history = [case(i, {"theme"}, SURGE, win=i % 3 == 0, days_ago=400 - i * 20) for i in range(12)]
+    rows = backtest(history)
+    sc = score(rows)
+    assert sc.total == 12 and 0 < sc.judged <= 12
+    assert sc.brier is not None and 0 <= sc.brier <= 1
+    assert sc.coverage == sc.judged / 12
+
+
+def test_find_similar_accepts_custom_weights():
+    q = case(1, {"theme"}, SURGE, ticker="AAA")
+    same_ticker = case(2, {"news"}, DIP, ticker="AAA", days_ago=300)
+    same_reason = case(3, {"theme"}, SURGE, ticker="BBB", days_ago=300)
+    ticker_only = {"tags": 0.0, "context": 0.0, "emotion": 0.0, "plan": 0.0, "ticker": 1.0}
+    top = find_similar(q, [same_ticker, same_reason], weights=ticker_only, min_similarity=0.0)
+    assert top[0].case.id == 2
+    assert find_similar(q, [same_ticker, same_reason])[0].case.id == 3
+
+
+def test_conviction_and_horizon_only_count_when_weighted():
+    from dataclasses import replace
+
+    from app.services.engine.similarity import REGIME_SCALES, WEIGHTS
+
+    q = replace(case(1, {"theme"}, SURGE), conviction=5, horizon_days=30)
+    near = replace(case(2, {"theme"}, SURGE, days_ago=300), conviction=4, horizon_days=60)
+    far = replace(case(3, {"theme"}, SURGE, days_ago=300), conviction=1, horizon_days=5)
+    default = similarity(q, near)
+    assert default is not None and "conviction" not in default[1] and "horizon" not in default[1]
+
+    w = {**WEIGHTS, "conviction": 0.2, "horizon": 0.2}
+    a, b = similarity(q, near, w), similarity(q, far, w)
+    assert a is not None and b is not None
+    assert a[1]["conviction"] == 0.75 and a[1]["horizon"] == 0.5
+    assert b[1]["conviction"] == 0.0 and b[1]["horizon"] == pytest.approx(1 / 6)
+    assert a[0] > b[0]
+
+    # 시장 국면 척도: SPY가 200일선 아래였던 매매는 덜 비슷해진다
+    bull = replace(case(4, {"theme"}, {**SURGE, "spy_vs_ma200": 0.05}, days_ago=300))
+    bear = replace(case(5, {"theme"}, {**SURGE, "spy_vs_ma200": -0.15}, days_ago=300))
+    qq = replace(q, context={**SURGE, "spy_vs_ma200": 0.05})
+    plain = similarity(qq, bull), similarity(qq, bear)
+    regime = similarity(qq, bull, scales=REGIME_SCALES), similarity(qq, bear, scales=REGIME_SCALES)
+    assert plain[0] and plain[1] and plain[0][0] == plain[1][0]
+    assert regime[0] and regime[1] and regime[0][0] > regime[1][0]
