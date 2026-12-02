@@ -258,27 +258,42 @@ class Turn:
     record: Record | None = None
     tool_use_id: str | None = None
     error: str | None = None  # 도구 입력 검증 실패 등
+    extra_tool_ids: tuple[str, ...] = ()  # 같은 턴의 나머지 tool_use (전부 응답해야 다음 호출이 됨)
 
 
 def to_turn(content: list[dict[str, Any]], side: str = "buy") -> Turn:
     text = "\n\n".join(b["text"] for b in content if b.get("type") == "text" and b.get("text"))
-    tool = next(
-        (b for b in content if b.get("type") == "tool_use" and b.get("name") == RECORD_TOOL_NAME),
-        None,
-    )
-    if tool is None:
+    tools = [b for b in content if b.get("type") == "tool_use"]
+    if not tools:
         return Turn(content, text)
+    tool = next((b for b in tools if b.get("name") == RECORD_TOOL_NAME), tools[0])
+    extra = tuple(b["id"] for b in tools if b is not tool)
+    if tool.get("name") != RECORD_TOOL_NAME:
+        return Turn(
+            content, text, tool_use_id=tool["id"], error="없는 도구입니다", extra_tool_ids=extra
+        )
     try:
         model = RecordInput if side == "buy" else SellRecordInput
         record = model.model_validate(tool.get("input") or {})
     except ValidationError as e:
-        return Turn(content, text, tool_use_id=tool["id"], error=str(e))
-    return Turn(content, text, record=record, tool_use_id=tool["id"])
+        return Turn(content, text, tool_use_id=tool["id"], error=str(e), extra_tool_ids=extra)
+    return Turn(content, text, record=record, tool_use_id=tool["id"], extra_tool_ids=extra)
 
 
-def tool_result(tool_use_id: str, message: str, is_error: bool = False) -> list[dict[str, Any]]:
+def tool_result(
+    tool_use_id: str, message: str, is_error: bool = False, extra_ids: Sequence[str] = ()
+) -> list[dict[str, Any]]:
+    """모든 tool_use에 tool_result를 돌려준다. 하나라도 빠지면 다음 API 호출이 400으로 죽는다."""
     block = {"type": "tool_result", "tool_use_id": tool_use_id, "content": message}
-    return [{**block, "is_error": is_error}]
+    return [{**block, "is_error": is_error}] + [
+        {
+            "type": "tool_result",
+            "tool_use_id": i,
+            "content": "한 턴에 기록 도구는 한 번만 부를 수 있어요. 첫 호출만 처리했습니다.",
+            "is_error": True,
+        }
+        for i in extra_ids
+    ]
 
 
 class ConsultError(Exception):
@@ -315,6 +330,8 @@ class ClaudeConsultLLM:
                     {"type": "text", "text": situation},
                 ],
                 tools=[TOOLS[side]],  # type: ignore[list-item]
+                # 기록 도구가 한 턴에 두 번 불리면 tool_result 짝이 안 맞아 400 (to_turn도 방어)
+                tool_choice={"type": "auto", "disable_parallel_tool_use": True},
                 messages=list(messages),  # type: ignore[arg-type]
                 output_config={"effort": self.effort},  # type: ignore[typeddict-item]
                 betas=[FALLBACK_BETA],
