@@ -59,6 +59,8 @@
       <label>손절가 ($)<input name="stop_price" inputmode="decimal" placeholder="비우면 '손절 계획 없음'"></label>
       <label>보유 기간 (일)<input name="horizon_days" inputmode="numeric" placeholder="예: 30"></label>
     </div>
+    <label>틀렸다는 신호 <small class="muted">(선택) 어떤 일이 생기면 이 생각이 틀린 걸까요? 가격 말고 산 이유가 깨지는 조건</small>
+      <input name="invalidation" placeholder="예: 다음 실적에서 성장률이 꺾이면"></label>
     {% endif %}
     <button type="submit">판정 받기</button>
   </form>

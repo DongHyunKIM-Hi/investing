@@ -143,6 +143,7 @@ def holding_of(
             "decided_on": b.decided_on.isoformat(),
             "reason_tags": [t for t in b.reason_tags if t != "unknown"],
             "reason_text": b.reason_text,
+            "invalidation": (b.context or {}).get("invalidation"),
             "target_price": float(b.target_price / k) if b.target_price is not None else None,
             "stop_price": float(b.stop_price / k) if b.stop_price is not None else None,
             "horizon_days": b.horizon_days,
@@ -166,6 +167,9 @@ def apply_record(d: Decision, record: Record, reason_text: str | None = None) ->
         d.target_price = _money(record.target_price)
         d.stop_price = _money(record.stop_price)
         d.horizon_days = record.horizon_days
+        if invalidation := (record.invalidation or "").strip():
+            # JSONB는 새 dict를 넣어야 변경이 저장된다
+            d.context = {**(d.context or {}), "invalidation": invalidation}
     else:
         ctx = d.context or {}
         if record.avg_cost is not None and ctx.get("avg_cost") is None:

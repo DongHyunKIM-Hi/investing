@@ -63,5 +63,6 @@
   <span>손절가 {{ "$%g"|format(d.stop_price|float) if d.stop_price else "없음" }}</span>
   <span>기간 {{ d.horizon_days ~ "일" if d.horizon_days else "없음" }}</span></p>
 {% endif %}
+{% if (d.context or {}).invalidation %}<p class="ctx muted">틀렸다는 신호: “{{ d.context.invalidation }}”</p>{% endif %}
 {% include "trades/_tag_card.html" %}
 {% endblock %}

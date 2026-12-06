@@ -40,7 +40,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/llm/` — `consult`(Claude 상담: record_decision 도구로 구조화, 매수·매도 도구 따로. 호출마다 토큰·캐시 읽기·지연을 INFO 로그로 남김), `prompts/consult_system.md`·`consult_sell_system.md`(상담 지침), `keywords`(API 키 없을 때 태그 추천)
 - `app/services/consult.py` — 상담 시작(`snapshot_context`: 스냅샷, 매도면 보유 현황·살 때 계획. 같은 종목·방향의 판정 전 상담이 있으면 날짜와 상관없이 그걸 이어감. 다른 날 이어갈 때(`/consult/{id}/resume`·대화·폼·상담 시작. 보기만 하는 GET은 안 바꿈) `resume_consult`가 결정일을 오늘로·지표를 새로 찍고 처음 시작일을 `context.started_on`에 남김) → 대화/폼 기록 → `judge`(같은 쪽 과거 결정과 비교, 판정 결과를 verdict_detail에 고정)
 - `app/routers/` + `app/templates/` — FastAPI + Jinja2 + HTMX (JS 프론트엔드 없음). `/trades/{id}` 결정 상세(체결·결과·태그 수정), `trades/_fills.html`은 판정 화면과 상세 화면이 함께 씀. `/trades/export.csv` 결정 전체 내보내기. HTTPException·500은 `error.html`로 렌더
-- `app/services/llm/prompts/` — 상담 지침. 화면이 첫 질문("왜 사려고/팔려고 하세요?")을 고정 멘트로 먼저 보여주므로(`consult/_messages.html`) 프롬프트는 그 답부터 받는 전제. 사용자가 한 번에 다 말하면 첫 턴에 기록, 권유·전망 금지, 어긋남은 숫자로 한 번만 짚기
+- `app/services/llm/prompts/` — 상담 지침. 화면이 첫 질문("왜 사려고/팔려고 하세요?")을 고정 멘트로 먼저 보여주므로(`consult/_messages.html`) 프롬프트는 그 답부터 받는 전제. 사용자가 한 번에 다 말하면 첫 턴에 기록, 권유·전망 금지, 어긋남은 숫자로 한 번만 짚기. 매수 상담은 계획과 함께 "틀렸다는 신호"(산 이유가 깨지는 조건)를 물어 `context.invalidation`에 남기고, 매도 상담은 그 신호가 실제로 일어났는지 확인 (ai-berkshire의 역발상·거울 테스트에서 가져옴, 거울 테스트는 `checks.py` `SUBSTANCE_TAGS` 플래그)
 - `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — pg_dump → `data/backups/` 30개 보관, `scripts/restore.sh <덤프> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
 
 ## 규칙

@@ -274,6 +274,7 @@ def consult_form(
     target_price: Annotated[str, Form()] = "",
     stop_price: Annotated[str, Form()] = "",
     horizon_days: Annotated[str, Form()] = "",
+    invalidation: Annotated[str, Form()] = "",
     avg_cost: Annotated[str, Form()] = "",
 ):
     d = _get(db, decision_id)
@@ -297,6 +298,7 @@ def consult_form(
                     "target_price": _num(target_price),
                     "stop_price": _num(stop_price),
                     "horizon_days": int(horizon_days) if horizon_days.strip().isdigit() else None,
+                    "invalidation": invalidation.strip() or None,
                 }
             )
     except ValidationError as e:
