@@ -1,10 +1,11 @@
 import logging
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import ROOT_DIR, settings
@@ -68,8 +69,10 @@ def health():
     }
 
 
-@app.exception_handler(HTTPException)
-async def http_error(request: Request, exc: HTTPException):
+# Starlette 기반 클래스로 등록해야 라우트 미매칭 404(Starlette가 직접 던짐)도 error.html을 탄다.
+# fastapi.HTTPException은 이 클래스의 서브클래스라 라우터가 던진 것도 같이 잡힌다.
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
     if request.url.path.startswith("/health"):
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     message = exc.detail if isinstance(exc.detail, str) and exc.status_code != 404 else None

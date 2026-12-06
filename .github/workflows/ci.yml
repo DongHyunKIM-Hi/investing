@@ -1,5 +1,6 @@
 # 검사 게이트: CLAUDE.md의 "변경 후 항상 실행"과 같은 명령을 PR·main 푸시마다 돌린다.
-# 테스트는 전부 순수 함수 단위 테스트라 DB 서비스가 필요 없다 (통합 테스트를 넣을 때 postgres 서비스 추가).
+# HTTP 화면 테스트가 테스트 전용 DB(ggeol_test)를 쓰므로 postgres 서비스를 띄운다
+# (로컬에 Postgres가 없으면 해당 테스트만 건너뛰고 나머지는 그대로 돈다).
 name: ci
 
 on:
@@ -10,6 +11,20 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ggeol
+          POSTGRES_PASSWORD: ggeol
+          POSTGRES_DB: ggeol_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ggeol"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
