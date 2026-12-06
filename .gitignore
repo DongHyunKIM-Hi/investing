@@ -5,3 +5,7 @@ __pycache__/
 data/
 .pytest_cache/
 .ruff_cache/
+
+# 로컬 전용 compose 오버라이드(포트 충돌 시)와 커버리지 산출물
+compose.override.yml
+.coverage
