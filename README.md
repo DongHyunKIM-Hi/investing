@@ -1,136 +1,140 @@
-# 껄무새 탈출
+# 껄무새 탈출 — Escape the "Shoulda" Parrot
 
 [![ci](https://github.com/DongHyunKIM-Hi/investing/actions/workflows/ci.yml/badge.svg)](https://github.com/DongHyunKIM-Hi/investing/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/DongHyunKIM-Hi/investing)](LICENSE)
 
-"그때 살걸, 그때 팔걸"을 반복하는 개인 투자자를 위한 1인용 매매 상담 도구입니다.
-사고팔기 **전에** 이유와 계획을 말로 남기면, 그 이유·감정·시장 상황이 비슷했던 **내 과거 매매의 승률**로
-추천·비추천을 돌려받습니다. 종목 전망이 아니라 "너 예전에 이런 상황에서 어떻게 됐는지"의 통계입니다.
-미국 주식만 다루며, 개인 기록 기반 참고 도구일 뿐 투자 자문이 아닙니다.
+**English** · [한국어](README.ko.md)
 
-FastAPI · PostgreSQL · Jinja2 + HTMX (직접 쓴 JS 0줄) · Claude API(선택) — Python 약 5,100줄, 1인 설계·구현·운영.
+A single-user trade-counseling tool for the retail investor stuck in the "I should have bought… I should have sold…" loop
+(in Korean slang, a *ggeolmusae* — the "shoulda parrot").
+**Before** you buy or sell, you put your reasons and plan into words, and the app answers with a recommend / against verdict
+based on the **win rate of your own past trades** that had similar reasons, emotions, and market context.
+It is not a stock forecast — it is the statistics of "what happened the last times *you* did this."
+US stocks only. A personal, record-based reference tool — not investment advice.
 
-<p align="center"><img src="docs/screenshots/verdict.png" width="760" alt="매수 판정 화면 — 유사 전적 승률·패턴·계획·비슷했던 과거 매수"></p>
+FastAPI · PostgreSQL · Jinja2 + HTMX (zero hand-written JS) · Claude API (optional) — ~5,100 lines of Python, designed, built, and operated by one person.
+
+<p align="center"><img src="docs/screenshots/verdict.png" width="760" alt="Buy verdict screen — win rate of similar past trades, patterns, plan, and the most similar past buys"></p>
 <table><tr>
-<td><img src="docs/screenshots/scorecard.png" alt="상담 성적표 — 판정 적중률·따른 비율·Brier"></td>
-<td><img src="docs/screenshots/report.png" alt="껄껄껄 리포트 — 반복 실수 Top 3·너무 일찍 판 비율·이유별 승률"></td>
+<td><img src="docs/screenshots/scorecard.png" alt="Consult scorecard — verdict hit rate, follow rate, Brier score"></td>
+<td><img src="docs/screenshots/report.png" alt="Regret report — top 3 repeated mistakes, sold-too-early ratio, win rate by reason"></td>
 </tr></table>
 
-> 스크린샷은 합성 페르소나 데이터(실제 종가 위에 다섯 가지 매매 습관을 규칙으로 돌린 것, `scripts/demo_persona.py`)입니다. 실계좌가 아닙니다.
+> Screenshots show synthetic persona data (five trading habits replayed as rules over real closing prices — `scripts/demo_persona.py`). Not a real account. The web UI is currently in Korean.
 
-## 무엇을 하나
+## What it does
 
-- **매수 전 상담** — 왜 사는지, 목표가·손절가·기간을 대화(Claude) 또는 폼으로 기록 → 비슷한 과거 매수 Top-K 승률 → 추천 / 신중 / 비추천 / 데이터 부족
-- **매도 전 상담** — 왜 파는지, 살 때 계획과 비교 → 비슷하게 팔았을 때 판 뒤 20일 흐름
-- **보류 추적** — 안 산 것·안 판 것도 기록해 "참은 게 잘한 건지"를 같은 잣대로 채점
-- **껄껄껄 리포트** — 이유별·감정별·상황별 승률, 반복 실수 Top 3, 너무 일찍 판 비율
-- **상담 성적표** — 상담 때 떴던 판정이 실제로 맞았는지, 내가 그 판정을 따랐는지 (+ 엔진 사후 검증 `/backtest`)
-- **보유 현황** — 살 때 남긴 손절가·목표가·기간과 현재가 대조, 어긋나면 알림
-- CSV/xlsx 체결내역 멱등 가져오기(재업로드 안전), FIFO 매칭, 주간 회고, 정리할 결정 화면
+- **Pre-buy consult** — record why you're buying plus target price, stop-loss, and horizon, via conversation (Claude) or a form → Top-K win rate of similar past buys → recommend / caution / against / not enough data
+- **Pre-sell consult** — record why you're selling, compared against the plan you made when buying → how similar past sells played out over the next 20 trading days
+- **Skipped-trade tracking** — trades you held back from are recorded too, so "was holding back the right call?" is graded by the same yardstick
+- **Regret report** — win rates by reason, emotion, and market situation; top 3 repeated mistakes; sold-too-early ratio
+- **Consult scorecard** — did the verdict shown at consult time turn out right, and did you follow it (+ engine backtest at `/backtest`)
+- **Positions & plan check** — current price vs. the stop-loss / target / horizon you set when buying, with alerts when they diverge
+- Idempotent CSV/xlsx fill import (safe to re-upload), FIFO matching, weekly review, decision-cleanup screen
 
-## 왜 믿을 수 있게 만들었나 — 미래 정보 차단 4중 장치
+## Why you can trust the numbers — four look-ahead guards
 
-백테스트가 좋아 보이는 가장 흔한 이유는 "그때는 몰랐던 정보"가 섞이는 것입니다.
-이 프로젝트는 룩어헤드(look-ahead)를 코드에서 강제로 막고 전부 단위 테스트로 고정했습니다.
+The most common reason a backtest looks good is that information "you didn't know at the time" leaks in.
+This project blocks look-ahead in code and pins every guard with unit tests.
 
-| 장치 | 내용 | 코드 |
+| Guard | What it enforces | Code |
 |---|---|---|
-| 청산 완료만 비교 | 유사 전적·패턴은 **판정 시점 이전에 청산된** 매매만 사용 | [`engine/case.py` `resolved_before`](app/services/engine/case.py) |
-| 매도 승패 확정일 | 매도의 승패는 판 뒤 20거래일이 **지난 뒤에만** 확정 (`post_exit_on`) | [`engine/case.py`](app/services/engine/case.py) |
-| 전 거래일 엄격 부등호 | 결정 시점 지표는 당일 종가를 모르는 상태 — `index < on` | [`market/snapshot.py`](app/services/market/snapshot.py) |
-| 당시 판정 고정 채점 | 성적표는 상담 당시 화면에 떴던 판정(고정값)을 채점 — 지금 엔진으로 재판정하지 않음 | [`scorecard.py`](app/services/scorecard.py) |
+| Only settled trades compared | Similar-trade matching and patterns use only trades **closed before the verdict date** | [`engine/case.py` `resolved_before`](app/services/engine/case.py) |
+| Sell outcomes settle late | A sell's win/loss is finalized only **after** 20 trading days have passed (`post_exit_on`) | [`engine/case.py`](app/services/engine/case.py) |
+| Strict previous-day inequality | Decision-time indicators never see the decision day's close — `index < on` | [`market/snapshot.py`](app/services/market/snapshot.py) |
+| Frozen verdicts are graded | The scorecard grades the verdict that was actually shown at consult time (a frozen value) — never re-judged with today's engine | [`scorecard.py`](app/services/scorecard.py) |
 
-같은 원칙의 연장: 판정 기준 수익률은 평균이 아닌 **중앙값**(테마주 대박 한 건이 평균을 왜곡),
-실현 수익률은 실제 체결가·수수료 기준, 기간 비교는 수정종가 기준, 체결 원본은 그대로 저장하고 분할은 계산 시에만 보정.
+Extensions of the same principle: the verdict's benchmark return is the **median**, not the mean (one meme-stock jackpot distorts an average);
+realized returns use actual fill prices and fees; horizon comparisons use adjusted close; fills are stored exactly as imported, with stock splits adjusted only at computation time.
 
-## 정직한 성적표 — 엔진은 아직 동전 던지기와 구분되지 않는다
+## The honest scorecard — the engine is not yet distinguishable from a coin flip
 
-합성 페르소나 매수 190건(확정)으로 유사도 가중치·판정 임계값·K·사전분포의 **모든 변형**을 비교한 결과:
+Comparing **every variant** of similarity weights, verdict thresholds, K, and priors on 190 settled synthetic-persona buys:
 
-- Brier 0.258 안팎 (0.25 = 동전 던지기), 추천-비추천 승률 차 ±5% — **무신호**
-- 규칙으로 생성한 진입은 청산 결과와 무관하므로 예정된 결과에 가깝고, 그래서 **기본값을 바꾸지 않고 수치와 함께 기록**했습니다 (`ROADMAP.md` 7단계, `scripts/tune.py`)
-- 반면 집단 통계(이유별 37~54%, 계획 어긴 매매 승률 0% 등)는 뚜렷하게 갈립니다 — 표본이 적을 때는 Top-K보다 패턴 쪽이 안정적
-- **2026-12-02부터 실데이터 라이브 운영 중** ([`docs/ops-log.md`](docs/ops-log.md), 소급 입력 금지 — 커밋 시각이 증거). 매수 확정 30건에 도달하면 같은 도구로 재검증합니다
+- Brier ≈ 0.258 (0.25 = coin flip), recommend-vs-against win-rate spread within ±5% — **no signal**
+- Rule-generated entries are unrelated to their outcomes, so this is close to the expected result — which is why the **defaults were left unchanged and the numbers were recorded** (`ROADMAP.md` stage 7, `scripts/tune.py`)
+- Group statistics, by contrast, separate clearly (37–54% win rate by reason, 0% for plan-breaking trades) — with small samples, patterns are more stable than Top-K matching
+- **Live on real data since 2026-12-02** ([`docs/ops-log.md`](docs/ops-log.md), no backdated entries — commit timestamps are the evidence). The engine will be re-validated with the same tools once 30 real buys have settled
 
-판정 화면에는 표본 수와 "투자 자문 아님"을 항상 표시합니다.
+Every verdict screen always shows the sample size and a "not investment advice" notice.
 
-## 구조
+## Architecture
 
 ```mermaid
 flowchart LR
-    B[브라우저<br>서버 렌더링 + HTMX] --> R[FastAPI 라우터]
-    R --> S[서비스 계층 — 순수 함수<br>FIFO·지표·유사도·판정·성적표·리포트]
-    S --> DB[(PostgreSQL<br>결정·체결·대화·시세 캐시)]
-    R -. 선택 .-> C[Claude API<br>대화 상담 → 구조화 기록]
-    Y[yfinance] -- 일일 시세 --> S
-    CRON[cron<br>recompute·backup·review] --> S
+    B[Browser<br>server-rendered + HTMX] --> R[FastAPI routers]
+    R --> S[Service layer — pure functions<br>FIFO · indicators · similarity · verdict · scorecard · report]
+    S --> DB[(PostgreSQL<br>decisions · fills · conversations · price cache)]
+    R -. optional .-> C[Claude API<br>conversational consult → structured record]
+    Y[yfinance] -- daily prices --> S
+    CRON[cron<br>recompute · backup · review] --> S
 ```
 
-- 계산 로직은 DB 없는 **순수 함수**로 분리해 단위 테스트 (현재 130+개, CI에서 ruff·pyright·pytest·shellcheck)
-- 상담 대화는 Claude API content 블록을 **append-only 원본 저장** (thinking 블록 수정 금지), 구조화 출력은 strict 스키마 → Pydantic 재검증 → 오류 재시도 → 폼 폴백의 4단 방어
-- API 키가 없으면 폼 입력 + 키워드 태그 추천으로 동작 (LLM 없이 전 기능 사용 가능)
+- Computation lives in **pure functions** with no DB access, covered by unit tests (130+ today; CI runs ruff, pyright, pytest, shellcheck)
+- Consult conversations store Claude API content blocks **append-only, verbatim** (thinking blocks are never modified); structured output has a four-layer defense: strict schema → Pydantic re-validation → retry on error → form fallback
+- Without an API key the app runs on form input + keyword tag suggestions (every feature works without an LLM)
 
-## 시작하기
+## Getting started
 
 ```bash
-cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
+cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
 docker compose up -d            # PostgreSQL 16
 uv sync
 uv run alembic upgrade head
 uv run fastapi dev app/main.py  # http://localhost:8000
 ```
 
-`.env`에 `ANTHROPIC_API_KEY`가 있으면 Claude와 대화로 상담하고, 없으면 폼 + 키워드 추천으로 동작합니다.
+With `ANTHROPIC_API_KEY` in `.env` you consult through a Claude conversation; without it, the app uses forms + keyword suggestions.
 
-표본 있는 화면을 바로 보려면 합성 페르소나 데모를 시드하세요 (`scripts/demo_persona.py` 상단 설명, 15종목·2년 반·체결 400건·상담 350건).
+To see the screens with real sample sizes right away, seed the synthetic persona demo (see the docstring at the top of `scripts/demo_persona.py` — 15 tickers, 2.5 years, 400 fills, 350 consults).
 
-### 첫 사용 흐름
-1. **가져오기** — 증권사 해외주식 체결내역(CSV/xlsx)을 올리고 컬럼을 맞춥니다. 같은 날·같은 종목·같은 방향 체결은 결정 1건으로 묶입니다.
-2. **이유 태깅** — 과거 매수·매도에 "그때 왜"를 붙입니다. 기억 안 나면 '모름'으로 두어도 됩니다.
-3. **매매 상담** — 다음 매매부터 사기 전·팔기 전에 상담을 거칩니다. 판정 뒤 '샀어요/안 살래요'를 고르고, 샀으면 체결가·수량을 바로 적으면 CSV 없이도 결과가 추적됩니다. 나중에 CSV를 올리면 자동으로 대체·연결됩니다.
+### First-use flow
+1. **Import** — upload your broker's overseas-stock fill history (CSV/xlsx) and map the columns. Fills on the same day, same ticker, same side are grouped into one decision.
+2. **Tag reasons** — attach "why, at the time" to past buys and sells. If you can't remember, "unknown" is fine.
+3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, choose "bought it / passed"; if you bought, enter the fill price and quantity on the spot and the outcome is tracked without any CSV. Uploading a CSV later replaces and links the manual fills automatically.
 
-## 매일 돌리기 (선택)
+## Daily operation (optional)
 
-미국 장 마감 뒤 시세를 받아 결과·보류 건 추적을 갱신합니다. 화면의 '시세·결과 재계산' 버튼과 같습니다.
+After the US market closes, fetch prices and refresh outcomes and skipped-trade tracking. Same as the "recompute prices & outcomes" button in the UI.
 
 ```bash
-uv run python scripts/recompute.py              # 전체 (끝나면 오늘 점검할 보유 종목을 출력)
-uv run python scripts/review.py                 # 지난 7일 회고: 상담·판정 거스른 결정·청산
-uv run python scripts/eval_snapshot.py          # 성적표·백테스트 요약을 운영 로그용 표 행으로
-sh scripts/backup.sh                            # DB 덤프 → data/backups/ (실패를 실패로 보고, 30개 보관)
-sh scripts/restore.sh data/backups/ggeol-XXXX.sql.gz --yes   # 복원 (먼저 현재 상태를 백업함)
+uv run python scripts/recompute.py              # everything (prints today's positions to check when done)
+uv run python scripts/review.py                 # last 7 days: consults, verdict-defying decisions, exits
+uv run python scripts/eval_snapshot.py          # scorecard + backtest summary as a markdown row for the ops log
+sh scripts/backup.sh                            # DB dump → data/backups/ (failures reported as failures, keeps 30)
+sh scripts/restore.sh data/backups/ggeol-XXXX.sql.gz --yes   # restore (backs up current state first)
 ```
 ```cron
-PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron 기본 PATH엔 docker·uv가 없다
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron's default PATH has neither docker nor uv
 0 8 * * 2-6  cd /path/to/investing && uv run python scripts/recompute.py >> data/logs/cron-recompute.log 2>&1
 30 8 * * *   cd /path/to/investing && sh scripts/backup.sh >> data/logs/cron-backup.log 2>&1
 50 8 * * 1   cd /path/to/investing && uv run python scripts/review.py >> data/logs/cron-review.log 2>&1
 ```
 
-## 컨테이너로 배포
+## Deploying as a container
 
 ```bash
 docker compose --profile app up -d --build      # db + app (http://localhost:8000, /health)
-curl -s localhost:8000/health                   # DB 연결, 마지막 재계산 시각, 사흘 넘게 안 돌았으면 recompute_stale=true
+curl -s localhost:8000/health                   # DB connectivity, last recompute time, recompute_stale=true after 3+ idle days
 ```
 
-앱 로그는 `LOG_FILE`을 주면 회전 파일(5MB×5)에도 쌓이고, recompute·review 스크립트는 옆 파일에 씁니다.
-외부 접속이 필요하면 앞에 HTTPS 리버스 프록시(Caddy·nginx)를 두고 `.env`의 비밀값을 바꾸세요.
-로그인은 비밀번호 하나짜리 세션 인증으로, 1인용을 전제로 합니다.
+With `LOG_FILE` set, app logs also go to a rotating file (5MB×5); the recompute and review scripts write to sibling files.
+For external access, put an HTTPS reverse proxy (Caddy, nginx) in front and change the secrets in `.env`.
+Login is single-password session auth, built on the assumption of a single user.
 
-## 한계 (알고 있는 것)
+## Known limitations
 
-- 엔진 예측력은 미증명 — 합성 데이터에선 무신호였고, 실데이터 30건 전에는 기본값을 바꾸지 않습니다 (위 '정직한 성적표')
-- 대화형 상담 프롬프트는 가짜 LLM으로 흐름만 검증됨 (실 API 키 품질 검증은 진행 예정)
-- 시세는 yfinance 단일 공급자 (교체용 Provider 프로토콜은 준비됨), 과거 실적발표일 지표는 신뢰할 소스가 없어 미구현
-- 보류 건의 "샀다면"은 그날 종가 기준 — 실제 체결 가능가와 다를 수 있음
-- 계획 준수의 손절 판정은 종가 기준 최대낙폭으로 근사 (3% 여유)
-- 전체 목록은 [`CLAUDE.md`](CLAUDE.md) '알려진 한계', 다음 단계는 [`ROADMAP.md`](ROADMAP.md)
+- The engine's predictive power is unproven — no signal on synthetic data, and defaults stay untouched until 30 real-data samples (see "The honest scorecard" above)
+- The conversational consult prompt has only been flow-tested with a fake LLM (quality validation with a real API key is planned)
+- Prices come from a single provider, yfinance (a swap-ready Provider protocol exists); past earnings-date indicators are unimplemented for lack of a reliable source
+- "What if I had bought" for skipped trades uses that day's close — which may differ from an actually attainable price
+- Stop-loss compliance is approximated by close-based maximum drawdown (with a 3% tolerance)
+- Full list in [`CLAUDE.md`](CLAUDE.md) under '알려진 한계'; next steps in [`ROADMAP.md`](ROADMAP.md) (both currently in Korean, like the web UI)
 
-## 개발
+## Development
 
 ```bash
 uv run pytest -q && uv run ruff check app tests scripts && uv run ruff format --check app tests scripts && uv run pyright
 ```
 
-구조와 규칙은 [`CLAUDE.md`](CLAUDE.md), 샘플 데이터는 [`samples/`](samples/), 데모 DB는 `scripts/demo_ionq.py`·`scripts/demo_persona.py` 상단 설명을 보세요.
+Structure and rules are in [`CLAUDE.md`](CLAUDE.md), sample data in [`samples/`](samples/), and demo DBs in the docstrings of `scripts/demo_ionq.py` and `scripts/demo_persona.py`.
