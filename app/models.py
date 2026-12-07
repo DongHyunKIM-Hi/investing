@@ -99,8 +99,11 @@ class LotMatch(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ticker: Mapped[str] = mapped_column(String(16), index=True)
-    buy_fill_id: Mapped[int] = mapped_column(ForeignKey("fills.id", ondelete="CASCADE"))
-    sell_fill_id: Mapped[int] = mapped_column(ForeignKey("fills.id", ondelete="CASCADE"))
+    # 차트(짝 체결 찾기)·상세 화면이 fill id로 조회한다 — FK 인덱스가 없으면 전체 스캔
+    buy_fill_id: Mapped[int] = mapped_column(ForeignKey("fills.id", ondelete="CASCADE"), index=True)
+    sell_fill_id: Mapped[int] = mapped_column(
+        ForeignKey("fills.id", ondelete="CASCADE"), index=True
+    )
     quantity: Mapped[Decimal] = mapped_column(Money)
 
 

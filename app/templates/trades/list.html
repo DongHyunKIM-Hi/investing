@@ -2,7 +2,7 @@
 {% block content %}
 <hgroup>
   <h2>매매 기록</h2>
-  <p>결정 {{ decisions|length }}건{% if untagged %} · <a href="/trades/tagging">이유가 비어 있는 결정 {{ untagged }}건</a>{% endif %}{% if loose %} · <a href="/trades/cleanup">정리할 결정 {{ loose }}건</a>{% endif %}</p>
+  <p>결정 {{ total }}건{% if untagged %} · <a href="/trades/tagging">이유가 비어 있는 결정 {{ untagged }}건</a>{% endif %}{% if loose %} · <a href="/trades/cleanup">정리할 결정 {{ loose }}건</a>{% endif %}</p>
 </hgroup>
 <div class="actions toolbar">
   <a href="/trades/import" role="button">CSV 가져오기</a>
@@ -59,6 +59,14 @@
   </tbody>
 </table>
 </div>
+{% if pages > 1 %}
+{% set qs = "ticker=" ~ filter.ticker ~ "&side=" ~ filter.side ~ "&status=" ~ filter.status %}
+<nav class="pager" aria-label="페이지">
+  {% if page > 1 %}<a href="/trades?{{ qs }}&page={{ page - 1 }}" role="button" class="outline secondary">← 이전</a>{% endif %}
+  <small class="muted">{{ page }} / {{ pages }} 페이지</small>
+  {% if page < pages %}<a href="/trades?{{ qs }}&page={{ page + 1 }}" role="button" class="outline secondary">다음 →</a>{% endif %}
+</nav>
+{% endif %}
 {% elif filtered %}
 <p class="muted">조건에 맞는 결정이 없어요.</p>
 {% else %}

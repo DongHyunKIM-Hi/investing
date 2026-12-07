@@ -106,3 +106,6 @@ a[role="button"].small { padding: .2rem .6rem; font-size: .8rem; }
 /* 상담: 며칠 전에 시작한 상담 안내 */
 form.resume { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 form.resume button { width: auto; margin: 0; }
+
+/* 매매 기록 페이지네이션 */
+.pager{display:flex;gap:.8rem;align-items:center;justify-content:center;margin:1rem 0}
