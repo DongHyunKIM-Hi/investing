@@ -152,6 +152,16 @@ With `LOG_FILE` set, app logs also go to a rotating file (5MB×5); the recompute
 For external access, put an HTTPS reverse proxy (Caddy, nginx) in front and change the secrets in `.env`.
 Login is single-password session auth, built on the assumption of a single user.
 
+### Threat model — what's covered, what's consciously skipped
+
+Single-user self-hosting is the premise. **Covered**: every route requires a login session (only `/login`, `/health`, `/static` are public);
+session cookie is HttpOnly · SameSite=Lax · 14-day expiry (plus Secure via `SECURE_COOKIES=true` behind HTTPS);
+failed logins get a 1.5s delay and a WARNING log with the client IP; security headers (CSP, nosniff, `frame-ancestors 'none'`, Referrer-Policy);
+pico and htmx are vendored (zero CDN dependency — works offline). **Consciously skipped**: ① CSRF tokens — the SameSite=Lax cookie
+never rides cross-site POSTs, CSP `form-action 'self'` pins form targets, and with exactly one user the token-management cost outweighs the benefit.
+② `'unsafe-inline'` in CSP `script-src` — needed by three inline handlers and htmx `hx-on`; the primary XSS defense is Jinja auto-escaping.
+③ HSTS — the fronting proxy owns TLS. **Both ① and ② must be revisited if this ever becomes multi-user.**
+
 ## Known limitations
 
 - The engine's predictive power is unproven — no signal on synthetic data, and defaults stay untouched until 30 real-data samples (see "The honest scorecard" above)

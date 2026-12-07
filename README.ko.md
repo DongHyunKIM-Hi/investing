@@ -152,6 +152,17 @@ curl -s localhost:8000/health                   # DB 연결, 마지막 재계산
 외부 접속이 필요하면 앞에 HTTPS 리버스 프록시(Caddy·nginx)를 두고 `.env`의 비밀값을 바꾸세요.
 로그인은 비밀번호 하나짜리 세션 인증으로, 1인용을 전제로 합니다.
 
+### 위협 모델 — 지킨 것과 알고 생략한 것
+
+1인용 셀프호스팅 전제입니다. **지키는 것**: 전 라우트 로그인 필요(공개는 `/login`·`/health`·`/static`뿐),
+세션 쿠키 HttpOnly·SameSite=Lax·2주 만료(HTTPS 뒤에서는 `SECURE_COOKIES=true`로 Secure까지),
+로그인 실패 1.5초 지연 + IP 경고 로그, 보안 헤더(CSP·nosniff·`frame-ancestors 'none'`·Referrer-Policy),
+pico·htmx 벤더링(외부 CDN 의존 0 — 오프라인에서도 동작). **알고 생략한 것**: ① CSRF 토큰 — 쿠키가
+SameSite=Lax라 크로스 사이트 POST에 세션이 실리지 않고, CSP `form-action 'self'`가 폼 목적지를 막으며,
+사용자가 1명이라 토큰 관리 비용 대비 실익이 없다고 판단. ② CSP `script-src`의 `'unsafe-inline'` 허용 —
+인라인 핸들러 3곳과 htmx `hx-on` 때문이며, XSS 1차 방어는 Jinja 자동 이스케이프. ③ HSTS — TLS와 함께
+앞단 프록시 책임. **다중 사용자로 바뀌면 ①②는 다시 판단해야 합니다.**
+
 ## 한계 (알고 있는 것)
 
 - 엔진 예측력은 미증명 — 합성 데이터에선 무신호였고, 실데이터 30건 전에는 기본값을 바꾸지 않습니다 (위 '정직한 성적표')
