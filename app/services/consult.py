@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ConsultMessage, Decision, Fill
+from app.services.beast import BEAST, MODE_KEY, is_beast, plan_error, same_mode
 from app.services.engine.case import case_from_decision
 from app.services.engine.checks import Plan, SellPlan, check_plan, check_sell
 from app.services.engine.similarity import find_similar
@@ -87,15 +88,22 @@ def resume_consult(d: Decision, ctx: dict[str, Any], today: date) -> date:
     상담 프롬프트가 "며칠 전에 시작한 상담"임을 알 수 있게 한다. 반환값은 원래 시작일.
     """
     started = date.fromisoformat((d.context or {}).get("started_on") or d.decided_on.isoformat())
-    d.context = {**ctx, "started_on": started.isoformat()}
+    merged = {**ctx, "started_on": started.isoformat()}
+    if is_beast(d.context):  # 새 스냅샷으로 갈아끼워도 야수의 심장 모드는 유지
+        merged[MODE_KEY] = BEAST
+    d.context = merged
     d.decided_on = today
     return started
 
 
-def start_consult(db: Session, ticker: str, prices: PriceService, side: str = "buy") -> Decision:
+def start_consult(
+    db: Session, ticker: str, prices: PriceService, side: str = "buy", beast: bool = False
+) -> Decision:
     """티커의 현재 상황을 스냅샷으로 찍고 '고민 중' 결정을 만든다."""
     today = date.today()
     ctx = snapshot_context(db, ticker, side, prices, today)
+    if beast and side == "buy":  # 야수의 심장은 매수 진입 상담 전용
+        ctx[MODE_KEY] = BEAST
     decision = Decision(
         ticker=ticker,
         side=side,
@@ -203,8 +211,9 @@ def sell_plan_of(d: Decision) -> SellPlan:
 def judge(db: Session, d: Decision) -> None:
     """같은 쪽(매수/매도) 과거 결정 전체와 비교해 판정하고, 근거를 verdict_detail에 고정한다."""
     others = db.scalars(select(Decision).where(Decision.side == d.side, Decision.id != d.id)).all()
-    history = [case_from_decision(o) for o in others]
     query = case_from_decision(d)
+    # 야수의 심장(1~2일 단타)은 단타끼리만, 일반 매매는 일반끼리만 비교한다
+    history = same_mode(query, [case_from_decision(o) for o in others])
 
     matches = find_similar(query, history)
     verdict = decide(matches)
@@ -250,23 +259,32 @@ def chat(db: Session, d: Decision, llm: ConsultLLM, user_text: str) -> bool:
         _append(db, d, "assistant", turn.content)
         if turn.tool_use_id is None:
             return False
+        error = turn.error or "잘못된 입력"
         if turn.record is not None:
-            done = tool_result(
-                turn.tool_use_id,
-                "기록했습니다. 판정 화면으로 이동합니다.",
-                extra_ids=turn.extra_tool_ids,
+            # 야수의 심장 모드는 계획(목표가·손절가·1~2일) 없이 기록하면 오류로 돌려보낸다
+            beast_issue = (
+                plan_error(
+                    turn.record.target_price, turn.record.stop_price, turn.record.horizon_days
+                )
+                if is_beast(d.context) and isinstance(turn.record, RecordInput)
+                else None
             )
-            _append(db, d, "user", done)
-            apply_record(d, turn.record)
-            judge(db, d)
-            return True
+            if beast_issue is None:
+                done = tool_result(
+                    turn.tool_use_id,
+                    "기록했습니다. 판정 화면으로 이동합니다.",
+                    extra_ids=turn.extra_tool_ids,
+                )
+                _append(db, d, "user", done)
+                apply_record(d, turn.record)
+                judge(db, d)
+                return True
+            error = beast_issue
         _append(
             db,
             d,
             "user",
-            tool_result(
-                turn.tool_use_id, turn.error or "잘못된 입력", True, extra_ids=turn.extra_tool_ids
-            ),
+            tool_result(turn.tool_use_id, error, True, extra_ids=turn.extra_tool_ids),
         )
     raise ConsultError("기록 형식이 계속 맞지 않아요. 아래 폼으로 직접 입력해 주세요.")
 
