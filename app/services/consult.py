@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models import ConsultMessage, Decision, Fill
 from app.services.beast import BEAST, MODE_KEY, is_beast, plan_error, same_mode
@@ -132,7 +132,11 @@ def holding_of(
     db: Session, ticker: str, last_close: float | None, today: date, splits: Sequence[Split]
 ) -> dict[str, Any]:
     """지금 보유 중인 lot 요약 + 그 lot을 살 때 상담에서 남긴 계획 (가장 최근 것). 없으면 {}."""
-    fills = db.scalars(select(Fill).where(Fill.ticker == ticker)).all()
+    fills = db.scalars(
+        select(Fill)
+        .where(Fill.ticker == ticker)
+        .options(selectinload(Fill.decision))  # 아래에서 체결마다 결정을 본다 — N+1 방지
+    ).all()
     lots = open_lots(_priced(fills, splits))
     pos = summarize_position(lots, last_close, today)
     if pos is None:

@@ -7,8 +7,8 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.db import get_db
@@ -43,26 +43,45 @@ def _upload_path(token: str):
     return settings.upload_dir / f"{token}.upload"  # CSV 또는 xlsx
 
 
+PAGE_SIZE = 50
+
+
 @router.get("", response_class=HTMLResponse)
-def list_trades(request: Request, db: DB, ticker: str = "", side: str = "", status: str = ""):
+def list_trades(
+    request: Request, db: DB, ticker: str = "", side: str = "", status: str = "", page: int = 1
+):
     symbol = ticker.strip().upper()
-    query = select(Decision).order_by(Decision.decided_on.desc(), Decision.id.desc())
+    query = select(Decision)
     if symbol:
         query = query.where(Decision.ticker == symbol)
     if side in SIDES:
         query = query.where(Decision.side == side)
-    decisions = db.scalars(query).all()
-    if status in STATUSES:
-        # 보유 여부는 outcome JSON 안에 있어 파이썬에서 거른다 (1인용이라 전체 건수가 작다)
-        decisions = [d for d in decisions if (d.outcome or {}).get("status") in STATUSES[status]]
+    if status in STATUSES:  # 보유 여부는 outcome JSON 안에 있다 — JSONB ->> 로 DB에서 거른다
+        query = query.where(Decision.outcome["status"].astext.in_(STATUSES[status]))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    pages = max(-(-total // PAGE_SIZE), 1)
+    page = min(max(page, 1), pages)
+    decisions = db.scalars(
+        query.order_by(Decision.decided_on.desc(), Decision.id.desc())
+        .limit(PAGE_SIZE)
+        .offset((page - 1) * PAGE_SIZE)
+    ).all()
     untagged = count_untagged(db)
     tickers = db.scalars(select(Decision.ticker).distinct().order_by(Decision.ticker)).all()
-    loose = find_loose((d for d in decisions if d.source == "consult"), date.today()).count
+    consults = db.scalars(
+        select(Decision)
+        .where(Decision.source == "consult")
+        .options(selectinload(Decision.fills))  # find_loose가 fills를 보므로 미리 묶어 받는다
+    ).all()
+    loose = find_loose(consults, date.today()).count
     return templates.TemplateResponse(
         request,
         "trades/list.html",
         {
             "decisions": decisions,
+            "total": total,
+            "page": page,
+            "pages": pages,
             "untagged": untagged,
             "loose": loose,
             "tickers": tickers,
@@ -82,7 +101,11 @@ EXPORT_COLUMNS = [
 
 @router.get("/cleanup", response_class=HTMLResponse)
 def cleanup_page(request: Request, db: DB, notice: str | None = None):
-    consults = db.scalars(select(Decision).where(Decision.source == "consult")).all()
+    consults = db.scalars(
+        select(Decision)
+        .where(Decision.source == "consult")
+        .options(selectinload(Decision.fills))  # find_loose가 결정마다 fills를 본다
+    ).all()
     loose = find_loose(consults, date.today())
     return templates.TemplateResponse(
         request, "trades/cleanup.html", {"loose": loose, "notice": notice, "VERDICTS": VERDICTS}
