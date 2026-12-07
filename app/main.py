@@ -33,9 +33,36 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
+# 보안 헤더. script-src에 'unsafe-inline'/'unsafe-eval'을 두는 이유: 템플릿의 인라인 핸들러
+# 3곳(oninput·onclick·history.back)과 htmx hx-on이 필요로 한다. XSS 1차 방어는 Jinja 자동
+# 이스케이프이고, CSP의 실익은 form-action·frame-ancestors·connect-src·object-src 쪽이다.
+# HSTS는 앞단 HTTPS 프록시(Caddy) 책임. CSRF 토큰 생략 판단은 README '위협 모델' 참고.
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+    "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    return response
+
+
 # add_middleware는 나중에 등록한 것이 바깥에서 실행된다: 세션이 로그인 검사보다 먼저 풀려야 함
+# CSRF 토큰은 없다: 1인용 + 세션 쿠키 SameSite=Lax(크로스 사이트 POST에 쿠키 미전송)
+# + CSP form-action 'self' + 모든 쓰기 라우트가 로그인 세션 필요 — README '위협 모델' 단락 참고
 app.add_middleware(
-    SessionMiddleware, secret_key=settings.session_secret, https_only=settings.secure_cookies
+    SessionMiddleware,
+    secret_key=settings.session_secret,
+    https_only=settings.secure_cookies,
+    same_site="lax",
+    max_age=14 * 24 * 3600,  # 2주. 1인용이라 길게 두되 무기한은 피한다
 )
 app.mount("/static", StaticFiles(directory=ROOT_DIR / "app" / "static"), name="static")
 app.include_router(auth.router)
