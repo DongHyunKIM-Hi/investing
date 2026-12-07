@@ -11,7 +11,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.config import ROOT_DIR, settings
 from app.db import SessionLocal
 from app.logging_setup import configure_logging
-from app.routers import auth, consult, positions, report, trades
+from app.routers import api, auth, consult, positions, report, trades
 from app.services.jobs import RECOMPUTE, is_stale, last_run
 from app.web import templates
 
@@ -23,7 +23,8 @@ if settings.insecure_defaults:
     )
 
 app = FastAPI(title="껄무새 탈출")
-PUBLIC_PREFIXES = ("/login", "/static", "/health")
+# /api는 세션 로그인 대신 자체 Bearer 토큰 인증을 쓴다 (routers/api.py)
+PUBLIC_PREFIXES = ("/login", "/static", "/health", "/api")
 
 
 @app.middleware("http")
@@ -70,6 +71,7 @@ app.include_router(trades.router)
 app.include_router(consult.router)
 app.include_router(positions.router)
 app.include_router(report.router)
+app.include_router(api.router)
 
 
 @app.get("/")
@@ -100,7 +102,7 @@ def health():
 # fastapi.HTTPException은 이 클래스의 서브클래스라 라우터가 던진 것도 같이 잡힌다.
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
-    if request.url.path.startswith("/health"):
+    if request.url.path.startswith(("/health", "/api")):  # 기계가 읽는 경로는 JSON 그대로
         return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     message = exc.detail if isinstance(exc.detail, str) and exc.status_code != 404 else None
     return templates.TemplateResponse(
