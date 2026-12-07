@@ -71,45 +71,56 @@ class PriceService:
         return _parse_splits(cov.splits) if cov is not None and cov.splits else []
 
     def _ensure(self, ticker: str, start: date, end: date) -> None:
+        """커버리지 밖의 **빠진 경계 구간만** 받는다 (최대 2회 요청).
+
+        기간이 하루 늘 때마다 전체 이력을 다시 받으면 일일 cron이 yfinance 429로 직행한다.
+        커버리지는 경계에서 이어 붙이므로 단일 구간이 유지되고 구멍이 생기지 않는다.
+        """
         cov = self.db.get(PriceCoverage, ticker)
         if cov and cov.start <= start and cov.end >= end:
             return
-        # 구멍이 생기지 않도록 기존 범위와 합친 전체 구간을 받는다
-        fetch_start = min(start, cov.start) if cov else start
-        fetch_end = max(end, cov.end) if cov else end
-        df = self.provider.daily_bars(ticker, fetch_start, fetch_end)
-        if not df.empty:
-            stmt = insert(PriceBar).values(
-                [
-                    {
-                        "ticker": ticker,
-                        "day": d,
-                        "close": r.close,
-                        "adj_close": r.adj_close,
-                        "volume": int(r.volume),
-                    }
-                    for d, r in df.iterrows()
-                ]
-            )
-            self.db.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["ticker", "day"],
-                    set_={
-                        "close": stmt.excluded.close,
-                        "adj_close": stmt.excluded.adj_close,
-                        "volume": stmt.excluded.volume,
-                    },
-                )
-            )
-        # 새 분할이 생겼을 수 있으므로 시세를 받을 때마다 갱신한다
-        splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
-        if cov:
-            cov.start, cov.end, cov.splits = fetch_start, fetch_end, splits
-        else:
-            self.db.add(
-                PriceCoverage(ticker=ticker, start=fetch_start, end=fetch_end, splits=splits)
-            )
+        if cov is None:
+            self._fetch(ticker, start, end)
+            splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
+            self.db.add(PriceCoverage(ticker=ticker, start=start, end=end, splits=splits))
+            self.db.flush()
+            return
+        if start < cov.start:  # 과거 쪽 연장
+            self._fetch(ticker, start, cov.start - timedelta(days=1))
+            cov.start = start
+        if end > cov.end:  # 미래 쪽 연장 — 새 분할은 이때만 생기므로 분할도 이때만 다시 받는다
+            self._fetch(ticker, cov.end + timedelta(days=1), end)
+            cov.end = end
+            cov.splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
         self.db.flush()
+
+    def _fetch(self, ticker: str, start: date, end: date) -> None:
+        """구간 시세를 받아 upsert (겹쳐 받아도 안전)."""
+        df = self.provider.daily_bars(ticker, start, end)
+        if df.empty:
+            return
+        stmt = insert(PriceBar).values(
+            [
+                {
+                    "ticker": ticker,
+                    "day": d,
+                    "close": r.close,
+                    "adj_close": r.adj_close,
+                    "volume": int(r.volume),
+                }
+                for d, r in df.iterrows()
+            ]
+        )
+        self.db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["ticker", "day"],
+                set_={
+                    "close": stmt.excluded.close,
+                    "adj_close": stmt.excluded.adj_close,
+                    "volume": stmt.excluded.volume,
+                },
+            )
+        )
 
 
 def _parse_splits(raw: list[list[Any]]) -> list[tuple[date, float]]:
