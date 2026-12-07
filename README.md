@@ -5,32 +5,62 @@
 
 **English** · [한국어](README.ko.md)
 
-A single-user trade-counseling tool for the retail investor stuck in the "I should have bought… I should have sold…" loop
-(in Korean slang, a *ggeolmusae* — the "shoulda parrot").
-**Before** you buy or sell, you put your reasons and plan into words, and the app answers with a recommend / against verdict
-based on the **win rate of your own past trades** that had similar reasons, emotions, and market context.
-It is not a stock forecast — it is the statistics of "what happened the last times *you* did this."
-US stocks only. A personal, record-based reference tool — not investment advice.
+**Before every trade, this app makes you say *why* — then answers with the win rate of your own past trades that looked just like this one.**
+
+It's a single-user trade-counseling tool for the retail investor stuck in the "I should have bought… I should have sold…" loop (in Korean slang, a *ggeolmusae* — the "shoulda parrot"). It never forecasts stocks and never picks tickers. It only answers one question: *"What happened the last times __you__ did this?"* US stocks only. A personal, record-based reference tool — not investment advice.
 
 FastAPI · PostgreSQL · Jinja2 + HTMX (zero hand-written JS) · Claude API (optional) — ~5,100 lines of Python, designed, built, and operated by one person.
 
 <p align="center"><img src="docs/screenshots/verdict.png" width="760" alt="Buy verdict screen — win rate of similar past trades, patterns, plan, and the most similar past buys"></p>
-<table><tr>
-<td><img src="docs/screenshots/scorecard.png" alt="Consult scorecard — verdict hit rate, follow rate, Brier score"></td>
-<td><img src="docs/screenshots/report.png" alt="Regret report — top 3 repeated mistakes, sold-too-early ratio, win rate by reason"></td>
-</tr></table>
 
 > Screenshots show synthetic persona data (five trading habits replayed as rules over real closing prices — `scripts/demo_persona.py`). Not a real account. The web UI is currently in Korean.
 
-## What it does
+## The loop — what one trade looks like
 
-- **Pre-buy consult** — record why you're buying plus target price, stop-loss, and horizon, via conversation (Claude) or a form → Top-K win rate of similar past buys → recommend / caution / against / not enough data
-- **Pre-sell consult** — record why you're selling, compared against the plan you made when buying → how similar past sells played out over the next 20 trading days
-- **Skipped-trade tracking** — trades you held back from are recorded too, so "was holding back the right call?" is graded by the same yardstick
-- **Regret report** — win rates by reason, emotion, and market situation; top 3 repeated mistakes; sold-too-early ratio
-- **Consult scorecard** — did the verdict shown at consult time turn out right, and did you follow it (+ engine backtest at `/backtest`)
-- **Positions & plan check** — current price vs. the stop-loss / target / horizon you set when buying, with alerts when they diverge
-- Idempotent CSV/xlsx fill import (safe to re-upload), FIFO matching, weekly review, decision-cleanup screen
+```mermaid
+flowchart LR
+    A["① Consult<br>BEFORE trading<br><i>why + plan, chat or form</i>"] --> B["② Compare<br>with my own past<br><i>Top-K similar, settled only</i>"]
+    B --> C["③ Verdict<br>recommend / caution / against<br><i>my win rate + bad patterns</i>"]
+    C --> D["④ Act & record<br>bought / held back<br><i>defied it? say why</i>"]
+    D --> E["⑤ Track<br>outcomes daily<br><i>skipped trades too</i>"]
+    E --> F["⑥ Review<br>scorecard · regret report<br><i>weekly recap</i>"]
+    F -. every trade sharpens the next verdict .-> B
+```
+
+Every step feeds the next: the more you consult, the more precisely the app can say *"you've been here before — it went badly."*
+
+## Features
+
+### 🔮 Pre-trade consult & verdict
+**You say** why you're buying (or selling), your target, stop-loss, and horizon — in a Claude conversation or a plain form.
+**You get** a verdict backed by *your own* most similar past trades (screenshot above): win rate with confidence interval, median return, repeated bad patterns ("you've chased momentum 4 times — 1 win"), plan warnings, and a one-line conclusion. Sells are judged by what happened in the 20 trading days *after* similar past sells.
+
+### 🦁 Beast-Heart mode (high-risk day trades)
+**You flip a switch** when entering a high-risk 1–2 day trade.
+**The app refuses to judge** until target price, stop-loss, *and* horizon (1–2 days) are all written down as numbers — chat and form alike — and compares the trade **only against your past day trades**, never mixing them with swing-trade statistics. It still never picks tickers for you; outcomes settle in days, so this sample grows fast.
+
+### 📊 Consult scorecard
+**You keep trading** (or holding back).
+**The app grades itself and you**: was the verdict shown at the time actually right? Did you follow it? How did the trades where you defied it turn out? Brier score included, verdicts frozen at consult time — never re-graded with today's engine. Plus a point-in-time engine backtest at `/backtest`.
+
+<p align="center"><img src="docs/screenshots/scorecard.png" width="720" alt="Scorecard screen"></p>
+
+### 😤 Regret report
+**You accumulate history.**
+**You get the mirror**: win rate by reason ("bought on news: 37%"), by emotion, by market situation; your top 3 repeated mistakes; how often you sell too early; how trades that broke the plan performed (spoiler: 0%).
+
+<p align="center"><img src="docs/screenshots/report.png" width="720" alt="Regret report screen"></p>
+
+### And the supporting cast
+
+| Feature | What you do | What the app does |
+|---|---|---|
+| **Skipped-trade tracking** | Decide *not* to buy after a consult | Tracks "what if you had bought" at that day's close — holding back gets graded by the same yardstick |
+| **Positions & plan check** | Hold positions | Checks current price against the stop/target/horizon you promised at buy time; flags drift |
+| **CSV import** | Upload broker fill history (CSV/xlsx) | Maps columns, groups same-day fills into decisions, FIFO-matches buys to sells, idempotent on re-upload |
+| **Reason tagging** | Tag past trades with "why, back then" | Builds the sample your verdicts draw from; home screen nudges when 5+ are untagged |
+| **Weekly review** | Nothing — Monday cron | Last 7 days: consults, verdict-defying decisions, exits, plan alerts (home card + email script) |
+| **Cleanup screen** | Let consults go stale | Finds stalled consults, "bought" without fills, undecided actions — one screen to tidy them |
 
 ## Why you can trust the numbers — four look-ahead guards
 
@@ -70,7 +100,7 @@ flowchart LR
     CRON[cron<br>recompute · backup · review] --> S
 ```
 
-- Computation lives in **pure functions** with no DB access, covered by unit tests (130+ today; CI runs ruff, pyright, pytest, shellcheck)
+- Computation lives in **pure functions** with no DB access, covered by unit tests (160+ today; CI runs ruff, pyright, pytest, shellcheck, plus HTTP tests against a dedicated Postgres)
 - Consult conversations store Claude API content blocks **append-only, verbatim** (thinking blocks are never modified); structured output has a four-layer defense: strict schema → Pydantic re-validation → retry on error → form fallback
 - Without an API key the app runs on form input + keyword tag suggestions (every feature works without an LLM)
 
@@ -89,9 +119,9 @@ With `ANTHROPIC_API_KEY` in `.env` you consult through a Claude conversation; wi
 To see the screens with real sample sizes right away, seed the synthetic persona demo (see the docstring at the top of `scripts/demo_persona.py` — 15 tickers, 2.5 years, 400 fills, 350 consults).
 
 ### First-use flow
-1. **Import** — upload your broker's overseas-stock fill history (CSV/xlsx) and map the columns. Fills on the same day, same ticker, same side are grouped into one decision.
-2. **Tag reasons** — attach "why, at the time" to past buys and sells. If you can't remember, "unknown" is fine.
-3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, choose "bought it / passed"; if you bought, enter the fill price and quantity on the spot and the outcome is tracked without any CSV. Uploading a CSV later replaces and links the manual fills automatically.
+1. **Import** — upload your broker's overseas-stock fill history (CSV/xlsx) and map the columns.
+2. **Tag reasons** — attach "why, at the time" to past buys and sells. "Unknown" is fine.
+3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, record what you did; outcomes are tracked with or without a CSV.
 
 ## Daily operation (optional)
 
@@ -128,7 +158,7 @@ Login is single-password session auth, built on the assumption of a single user.
 - The conversational consult prompt has only been flow-tested with a fake LLM (quality validation with a real API key is planned)
 - Prices come from a single provider, yfinance (a swap-ready Provider protocol exists); past earnings-date indicators are unimplemented for lack of a reliable source
 - "What if I had bought" for skipped trades uses that day's close — which may differ from an actually attainable price
-- Stop-loss compliance is approximated by close-based maximum drawdown (with a 3% tolerance)
+- Stop-loss compliance is approximated by close-based maximum drawdown (3% tolerance) — daily bars can't see an intraday stop touch, so this is coarsest for Beast-Heart 1–2 day trades
 - Full list in [`CLAUDE.md`](CLAUDE.md) under '알려진 한계'; next steps in [`ROADMAP.md`](ROADMAP.md) (both currently in Korean, like the web UI)
 
 ## Development
