@@ -27,6 +27,8 @@
     <label><input type="radio" name="side" value="buy" {% if side != "sell" %}checked{% endif %}> 사려고 해요</label>
     <label><input type="radio" name="side" value="sell" {% if side == "sell" %}checked{% endif %}> 팔려고 해요</label>
   </fieldset>
+  <label class="beast-opt"><input type="checkbox" name="mode" value="beast">
+    🦁 야수의 심장 <small class="muted">매수 전용 하이리스크 1~2일 단타 — 목표가·손절가·기간 없이는 판정 안 함, 단타 전적끼리만 비교</small></label>
   <fieldset role="group">
     <input name="ticker" value="{{ ticker }}" placeholder="티커 (예: IONQ)" autocomplete="off" required autofocus style="text-transform:uppercase">
     <button type="submit">상담 시작</button>

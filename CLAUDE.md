@@ -26,6 +26,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/tagging.py` — 미태깅 결정 조건·건수·다음 카드 (진행 중 상담은 제외). 홈 카드·매매 기록·주간 회고가 같이 씀
 - `app/services/cleanup.py` — 정리할 결정 찾기 (순수 함수): 판정 전에 멈춘 상담(1일+), 샀다는데 체결 없음(3일+), 실행/보류 미정(1일+). `/trades/cleanup` 화면, 매매 기록 머리에 건수 링크
 - `app/services/manual.py` — 상담 뒤 체결 직접 기록(`dedup_key`가 `manual:`로 시작)·삭제. CSV로 같은 날 체결이 들어오면 수동 체결은 CSV로 대체됨
+- `app/services/beast.py` — 야수의 심장(매수 전용 하이리스크 1~2거래일 단타) 모드 (순수 함수): `context.mode="beast"`, 목표가·손절가·기간(1~2일) 없이는 판정 거부(폼·대화 모두), judge에서 `same_mode`로 단타는 단타끼리만 비교. **종목 추천은 하지 않음** (ROADMAP '하지 않을 것' 유지)
 - `app/services/market/` — `provider`(yfinance, 일시 오류 3회 재시도), `prices`(DB 캐시), `snapshot`(결정 시점 지표)
 - `app/services/outcomes.py` — 결과 지표·계획 준수 여부 (순수 함수)
 - `app/services/scorecard.py` — 상담 성적표 (`/backtest` 상단, 순수 함수): 상담 당시 판정(verdict, 고정값) vs 실제 결과·'샀다면' 결과, 판정 적중률, 판정을 따른 비율, Brier. 엔진 백테스트와 달리 '그때 화면에 떴던 판정'을 채점
@@ -80,6 +81,6 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 매도 판정 기준(판 뒤 20일 안 오르면 잘 판 것)과 매도 점검 임계값(5일 -15% 급락, 익절 +5% 미만)은 직관값. 대안인 '살 때 계획한 기간' 기준은 `tune.py sell horizon`으로 비교했으나 CSV 매도에는 계획이 없어 적용 범위가 1/3이고 승패 일치 74~79%, 표본 부족으로 20일 유지 — 실제 데이터로 `/backtest`·`tune.py sell horizon` 재확인 필요
 - 보류 건은 '그날 종가에 샀다면'으로 계산 (실제로 살 수 있었던 가격과 다를 수 있음)
 - 직접 기록한 체결은 날짜가 CSV와 같아야 대체됨. 날짜를 틀리게 적으면 CSV 가져오기 때 같은 거래가 두 번 잡힐 수 있음 (상세 화면에서 수동 체결을 지우면 됨)
-- 계획 준수의 손절 판정은 매수일 종가 기준 최대낙폭으로 근사 (3% 여유)
+- 계획 준수의 손절 판정은 매수일 종가 기준 최대낙폭으로 근사 (3% 여유). 야수의 심장(1~2일 단타)은 장중 손절 터치를 못 보므로 이 근사가 특히 거칢 — 분봉 공급자가 생기면 재검토
 - 보유 현황의 계획은 지금 열린 lot 중 가장 최근 상담 하나만 보여줌. 같은 종목을 여러 번 상담해 샀으면 이전 계획은 무시됨. 평단가는 전체 lot 기준이라 그 상담의 매수가와 다를 수 있음
 - 백테스트 화면의 '너무 일찍 판 비율'은 청산 후 20거래일 데이터를 쓰므로 그 시점엔 몰랐던 정보가 섞일 수 있음

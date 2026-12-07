@@ -4,7 +4,7 @@
 {% set c = d.context or {} %}
 <hgroup>
   <h2>{{ d.ticker }} 매수 판정</h2>
-  <p>{{ d.decided_on }} 상담 · 내 과거 매수 {{ detail.history_size }}건(청산 완료)과 비교</p>
+  <p>{% if c.mode == "beast" %}🦁 야수의 심장(1~2일 단타) · {% endif %}{{ d.decided_on }} 상담 · 내 과거 {{ "단타" if c.mode == "beast" else "매수" }} {{ detail.history_size }}건(청산 완료)과 비교</p>
 </hgroup>
 
 <article class="verdict-card {{ d.verdict }}">

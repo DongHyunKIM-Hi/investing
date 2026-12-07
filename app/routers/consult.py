@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
+from app.services.beast import BEAST, is_beast, plan_error
 from app.services.chart_data import decision_chart
 from app.services.consult import (
     apply_record,
@@ -97,6 +98,34 @@ def _talk(request: Request, db: Session, d: Decision, **extra: Any) -> HTMLRespo
     return templates.TemplateResponse(request, "consult/talk.html", ctx)
 
 
+def _form_error(
+    request: Request,
+    db: Session,
+    d: Decision,
+    reasons: list[str] | None,
+    reason_text: str,
+    emotion: str,
+    resumed: date | None,
+    resume_error: str | None,
+    message: str,
+) -> HTMLResponse:
+    """폼 입력이 거부됐을 때: 입력한 태그·감정을 유지한 채 상담 화면을 422로 다시 그린다."""
+    suggested, emo = suggest_tags(reason_text, d.side)
+    if resume_error:
+        message = f"{resume_error} {message}"
+    response = _talk(
+        request,
+        db,
+        d,
+        suggested=[*(reasons or []), *suggested],
+        suggested_emotion=emotion if emotion != "unknown" else emo,
+        resumed_from=resumed.isoformat() if resumed else None,
+        error=message,
+    )
+    response.status_code = 422
+    return response
+
+
 def _num(raw: str) -> float | None:
     cleaned = raw.replace(",", "").replace("$", "").strip()
     if not cleaned:
@@ -138,7 +167,11 @@ def consult_home(
 
 @router.post("/consult")
 def consult_start(
-    request: Request, db: DB, ticker: Annotated[str, Form()], side: Annotated[str, Form()] = "buy"
+    request: Request,
+    db: DB,
+    ticker: Annotated[str, Form()],
+    side: Annotated[str, Form()] = "buy",
+    mode: Annotated[str, Form()] = "",
 ):
     symbol = ticker.strip().upper()
     if side not in SIDES:
@@ -146,10 +179,10 @@ def consult_start(
     if not TICKER.match(symbol):
         return consult_home(request, db, ticker, side, error="티커 형식이 아닙니다 (예: IONQ)")
     if existing := open_consult(db, symbol, side):
-        _resume(db, existing)  # 며칠 전 상담이면 오늘 기준으로 옮긴 뒤 이어간다
+        _resume(db, existing)  # 며칠 전 상담이면 오늘 기준으로 옮긴 뒤 이어간다 (모드도 그대로)
         return RedirectResponse(f"/consult/{existing.id}", status_code=303)
     try:
-        d = start_consult(db, symbol, PriceService(db), side)
+        d = start_consult(db, symbol, PriceService(db), side, beast=mode == BEAST)
     except ValueError as e:
         db.rollback()
         return consult_home(request, db, ticker, side, error=str(e))
@@ -300,21 +333,16 @@ def consult_form(
                 }
             )
     except ValidationError as e:
-        suggested, emo = suggest_tags(reason_text, d.side)
-        error_text = f"입력값을 확인하세요: {e.errors()[0]['msg']}"
-        if resume_error:
-            error_text = f"{resume_error} {error_text}"
-        response = _talk(
-            request,
-            db,
-            d,
-            suggested=[*(reasons or []), *suggested],
-            suggested_emotion=emotion if emotion != "unknown" else emo,
-            resumed_from=resumed.isoformat() if resumed else None,
-            error=error_text,
-        )
-        response.status_code = 422
-        return response
+        return _form_error(
+            request, db, d, reasons, reason_text, emotion, resumed, resume_error,
+            f"입력값을 확인하세요: {e.errors()[0]['msg']}",
+        )  # fmt: skip
+    # 야수의 심장 모드: 계획(목표가·손절가·1~2일)이 완성되지 않으면 판정하지 않는다
+    if isinstance(record, RecordInput) and is_beast(d.context):
+        if issue := plan_error(record.target_price, record.stop_price, record.horizon_days):
+            return _form_error(
+                request, db, d, reasons, reason_text, emotion, resumed, resume_error, issue
+            )
     apply_record(d, record, reason_text)
     judge(db, d)
     db.commit()

@@ -16,6 +16,7 @@ from typing import Any, Literal, Protocol
 import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
+from app.services.beast import is_beast
 from app.taxonomy import BUY_REASONS, EMOTIONS, SELL_REASONS
 
 log = logging.getLogger(__name__)
@@ -238,6 +239,11 @@ def situation_text(ticker: str, ctx: Mapping[str, Any], side: str = "buy") -> st
     ]
     if ctx.get("next_earnings"):
         lines.append(f"다음 실적발표 예정일: {ctx['next_earnings']}")
+    if is_beast(ctx):
+        lines.append(
+            "모드: 야수의 심장 (하이리스크 1~2거래일 단타). 목표가·손절가·보유 기간(1~2일)을"
+            " 전부 숫자로 받아야만 기록 도구를 부를 것. 하나라도 비면 기록하지 말고 물어볼 것"
+        )
     if ctx.get("started_on"):
         lines.append(
             f"이 상담은 {ctx['started_on']}에 시작해 오늘 이어가는 것."
