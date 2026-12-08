@@ -74,6 +74,34 @@ def test_both_side_extension_is_two_gap_requests(db_session: Session):
     assert cov is not None and (cov.start, cov.end) == (date(2026, 1, 5), date(2026, 3, 2))
 
 
+def test_forward_extension_with_no_bars_yet_stays_retryable(db_session: Session):
+    """장 전·주말에 늘린 요청이 '받았다'로 굳지 않는다 (2026-12-08 운영 사고 회귀).
+
+    커버리지 끝이 요청 끝까지 전진하면, 아직 안 생긴 날의 바가 나중에 생겨도 다시 묻지 않는다.
+    """
+    prices, fake = service(db_session)
+    prices.bars(T, date(2026, 1, 5), date(2026, 2, 27))  # 금요일까지
+    prices.bars(T, date(2026, 1, 5), date(2026, 3, 1))  # 일요일까지 요청 → 새 바 없음
+    cov = db_session.get(PriceCoverage, T)
+    assert cov is not None and cov.end == date(2026, 2, 27)  # 금요일에 머문다
+    assert fake.calls[-1] == (date(2026, 2, 28), date(2026, 3, 1))
+    # 월요일 장 마감 뒤: 빠졌던 구간부터 다시 물어 월요일 바가 들어온다
+    df = prices.bars(T, date(2026, 1, 5), date(2026, 3, 2))
+    assert fake.calls[-1] == (date(2026, 2, 28), date(2026, 3, 2))
+    assert df.index.max() == date(2026, 3, 2)
+    cov = db_session.get(PriceCoverage, T)
+    assert cov is not None and cov.end == date(2026, 3, 2)
+
+
+def test_initial_fetch_with_no_data_creates_no_coverage(db_session: Session):
+    prices, _ = service(db_session)
+    assert prices.bars(T, date(2026, 2, 28), date(2026, 3, 1)).empty  # 주말만
+    assert db_session.get(PriceCoverage, T) is None  # 유령 커버리지를 만들지 않는다
+    prices.bars(T, date(2026, 2, 23), date(2026, 3, 1))  # 다음 요청이 다시 시도
+    cov = db_session.get(PriceCoverage, T)
+    assert cov is not None and cov.end == date(2026, 2, 27)
+
+
 def test_refetch_over_existing_bars_upserts(db_session: Session):
     """커버리지를 잃어도(겹쳐 받아도) upsert라 중복·오류 없이 수렴한다."""
     prices, _ = service(db_session)

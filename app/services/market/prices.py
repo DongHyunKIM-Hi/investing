@@ -75,30 +75,39 @@ class PriceService:
 
         기간이 하루 늘 때마다 전체 이력을 다시 받으면 일일 cron이 yfinance 429로 직행한다.
         커버리지는 경계에서 이어 붙이므로 단일 구간이 유지되고 구멍이 생기지 않는다.
+
+        미래 쪽 커버리지는 **실제로 받은 마지막 바**까지만 전진시킨다. 요청 끝(주말·휴장·
+        아직 장이 안 끝난 날)까지 전진시키면, 그날 바가 나중에 생겨도 "이미 받았다"고 믿고
+        다시 묻지 않는 유령 커버리지가 된다 (2026-12-08 실측: 장 전 cron이 12-07을 덮었다고
+        표시해 월요일 종가가 영영 빠질 뻔함). 과거 쪽은 상장 전이라 빈 날이 영원하므로
+        요청한 시작일로 전진해도 안전하다.
         """
         cov = self.db.get(PriceCoverage, ticker)
         if cov and cov.start <= start and cov.end >= end:
             return
         if cov is None:
-            self._fetch(ticker, start, end)
+            last = self._fetch(ticker, start, end)
+            if last is None:
+                return  # 받은 바가 없으면 커버리지를 만들지 않는다 — 다음 호출이 다시 시도
             splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
-            self.db.add(PriceCoverage(ticker=ticker, start=start, end=end, splits=splits))
+            self.db.add(PriceCoverage(ticker=ticker, start=start, end=last, splits=splits))
             self.db.flush()
             return
         if start < cov.start:  # 과거 쪽 연장
             self._fetch(ticker, start, cov.start - timedelta(days=1))
             cov.start = start
         if end > cov.end:  # 미래 쪽 연장 — 새 분할은 이때만 생기므로 분할도 이때만 다시 받는다
-            self._fetch(ticker, cov.end + timedelta(days=1), end)
-            cov.end = end
-            cov.splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
+            last = self._fetch(ticker, cov.end + timedelta(days=1), end)
+            if last is not None:
+                cov.end = last
+                cov.splits = [[d.isoformat(), r] for d, r in self.provider.splits(ticker)]
         self.db.flush()
 
-    def _fetch(self, ticker: str, start: date, end: date) -> None:
-        """구간 시세를 받아 upsert (겹쳐 받아도 안전)."""
+    def _fetch(self, ticker: str, start: date, end: date) -> date | None:
+        """구간 시세를 받아 upsert (겹쳐 받아도 안전). 반환값: 받은 마지막 바의 날짜."""
         df = self.provider.daily_bars(ticker, start, end)
         if df.empty:
-            return
+            return None
         stmt = insert(PriceBar).values(
             [
                 {
@@ -121,6 +130,7 @@ class PriceService:
                 },
             )
         )
+        return max(df.index)
 
 
 def _parse_splits(raw: list[list[Any]]) -> list[tuple[date, float]]:
