@@ -28,7 +28,7 @@ from app.services.consult import (
     start_consult,
     visible_messages,
 )
-from app.services.engine.backtest import backtest, summarize
+from app.services.engine.backtest import backtest, calibration, score, summarize
 from app.services.engine.case import case_from_decision
 from app.services.engine.verdict import EARLY_EXIT, VERDICTS
 from app.services.llm.consult import ConsultError, Record, RecordInput, SellRecordInput, get_llm
@@ -404,6 +404,9 @@ def backtest_page(request: Request, db: DB):
             "rows": rows,
             "summary": summarize(rows),
             "sell_summary": summarize(sell_rows),
+            "buy_score": score(rows),
+            "sell_score": score(sell_rows),
+            "calib": calibration(rows),
             "cards": [build_scorecard(judged, side) for side in ("buy", "sell")],
             "unfinished": unfinished,
             "VERDICTS": VERDICTS,

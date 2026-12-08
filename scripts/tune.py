@@ -1,14 +1,17 @@
 """유사도 가중치 후보를 백테스트로 비교한다 (알려진 한계: 가중치는 직관값).
 
 각 매매 시점에 그 이전에 청산된 매매만 보고 판정했을 때, 가중치 설정별로
-- 판정이 나온 비율(coverage), 보정 승률의 Brier 점수(낮을수록 좋음, 0.25 = 동전 던지기),
+- 판정이 나온 비율(coverage), 보정 승률의 Brier(낮을수록 좋음)와 BSS,
 - 추천 승률 - 비추천 승률(spread, 높을수록 판정이 갈라짐)
-을 표로 보여 준다. 데이터가 적으면 차이가 우연일 수 있으니 표본 수를 같이 본다.
+을 표로 보여 준다. Brier 절대값은 기저 승률에 끌려다니므로 "0.25 = 동전"식 해석은 틀리기 쉽다.
+해석은 BSS로: 0이면 늘 기저 승률만 말한 것과 동급, 양수면 그보다 나음, 음수면 그만도 못함.
+데이터가 적으면 차이가 우연일 수 있으니 표본 수를 같이 본다.
 
   uv run python scripts/tune.py           # 매수, 가중치 후보
   uv run python scripts/tune.py sell      # 매도
   uv run python scripts/tune.py buy grid  # 후보 대신 0.05 단위 격자 탐색 (느림)
   uv run python scripts/tune.py buy rules # 판정 규칙(임계값·K·사전분포·중앙값 규칙) 변형 비교
+  uv run python scripts/tune.py buy calib # 기본 설정의 승률 캘리브레이션 표 (말한 승률 vs 실제)
   uv run python scripts/tune.py sell horizon  # 매도 승패 기준: 판 뒤 20거래일(현재) vs 계획 기간
 
 고르면 similarity.py의 WEIGHTS·TOP_K·MIN_SIMILARITY, verdict.py의 RECOMMEND_P·AGAINST_P·
@@ -32,7 +35,7 @@ sys.path.insert(0, str(ROOT))
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision, Fill, LotMatch, PriceBar  # noqa: E402
 from app.services.engine import verdict as V  # noqa: E402
-from app.services.engine.backtest import backtest, score, summarize  # noqa: E402
+from app.services.engine.backtest import backtest, calibration, score, summarize  # noqa: E402
 from app.services.engine.case import case_from_decision  # noqa: E402
 from app.services.engine.similarity import (  # noqa: E402
     MIN_SIMILARITY,
@@ -263,6 +266,21 @@ def main(side: str, mode: str) -> None:
     if mode == "rules":
         rules(history, side)
         return
+    if mode == "calib":
+        bt = backtest(history)
+        sc = score(bt)
+        bss = f"{sc.bss:+.2f}" if sc.bss is not None else "–"
+        base = f"{sc.base_rate * 100:.0f}%" if sc.base_rate is not None else "–"
+        brier = f"{sc.brier:.3f}" if sc.brier is not None else "–"
+        print(f"기본 설정: 판정 {sc.judged}/{sc.total}건, Brier {brier}, BSS {bss} (기저 {base})")
+        print(f"{'예측 구간':<10} {'건수':>4} {'말한 승률':>8} {'실제 승률':>8}")
+        for b in calibration(bt):
+            if not b.n:
+                continue
+            assert b.predicted is not None and b.actual is not None
+            rng = f"{b.lo * 100:3.0f}–{b.hi * 100:3.0f}%"
+            print(f"{rng:<10} {b.n:>4} {b.predicted * 100:>7.0f}% {b.actual * 100:>7.0f}%")
+        return
     candidates = grid() if mode == "grid" else CANDIDATES
     rows = []
     for name, w in candidates.items():
@@ -270,15 +288,16 @@ def main(side: str, mode: str) -> None:
         rows.append((name, w, score(bt), summarize(bt)))
     rows.sort(key=lambda r: (r[2].brier if r[2].brier is not None else 9, -r[2].coverage))
     keys = "/".join(KEYS)
-    head = f"{'설정':<10} {'가중치 ' + keys:<34} {'판정':>6} {'Brier':>6} {'spread':>7}"
+    head = f"{'설정':<10} {'가중치 ' + keys:<34} {'판정':>6} {'Brier':>6} {'BSS':>6} {'spread':>7}"
     print(head + "  추천 n/승률  비추천 n/승률")
     for name, w, sc, by in rows[:25]:
         ws = "/".join(f"{w.get(k, 0.0):.2f}" for k in KEYS)
         brier = f"{sc.brier:.3f}" if sc.brier is not None else "–"
+        bss = f"{sc.bss:+.2f}" if sc.bss is not None else "–"
         spread = f"{sc.spread * 100:+.0f}%" if sc.spread is not None else "–"
         judged = f"{sc.judged}/{sc.total}"
         rec, agn = _cell(by["recommend"]), _cell(by["against"])
-        print(f"{name:<10} {ws:<34} {judged:>6} {brier:>6} {spread:>7}  {rec:<12} {agn}")
+        print(f"{name:<10} {ws:<34} {judged:>6} {brier:>6} {bss:>6} {spread:>7}  {rec:<12} {agn}")
 
 
 if __name__ == "__main__":
