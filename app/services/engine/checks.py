@@ -7,6 +7,8 @@ from typing import Any
 
 EARNINGS_SOON_DAYS = 14
 MIN_REWARD_RISK = 1.5
+# 거울 테스트: 이 중 하나도 없으면 이유가 전부 가격·분위기 얘기라는 뜻
+SUBSTANCE_TAGS = frozenset({"earnings", "news", "long_term"})
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,9 @@ def check_plan(plan: Plan, ctx: Mapping[str, Any], today: date) -> list[Flag]:
         flags.append(Flag("mid", "물타기예요. 산 이유가 아직 유효한지부터 확인하세요."))
     if "community_tip" in plan.tags and len(plan.tags) == 1:
         flags.append(Flag("mid", "남의 추천만이 이유예요. 내가 직접 확인한 근거가 있나요?"))
+    elif plan.tags and not (plan.tags & SUBSTANCE_TAGS):
+        msg = "이유에 사업 얘기가 없어요. 이 회사가 뭘로 돈 버는지 한 문장으로 설명되나요?"
+        flags.append(Flag("mid", msg))
 
     if (earnings := ctx.get("next_earnings")) is not None:
         days = (date.fromisoformat(earnings) - today).days

@@ -57,6 +57,35 @@ def test_emotion_and_earnings_flags():
     assert "실적" not in texts(check_plan(plan(horizon_days=7), ctx, TODAY))
 
 
+def test_mirror_test_flags_price_only_reasons():
+    # 실적·뉴스·장기 확신 없이 가격·분위기 이유뿐이면 짚는다
+    assert "뭘로 돈 버는지" in texts(
+        check_plan(plan(tags=frozenset({"technical", "momentum_chase"})), CTX, TODAY)
+    )
+    assert "뭘로 돈 버는지" not in texts(
+        check_plan(plan(tags=frozenset({"earnings", "theme"})), CTX, TODAY)
+    )
+    # 태그가 없거나, '남의 추천만' 플래그가 이미 뜨는 경우는 겹쳐 짚지 않는다
+    assert "뭘로 돈 버는지" not in texts(check_plan(plan(tags=frozenset()), CTX, TODAY))
+    tip_only = check_plan(plan(tags=frozenset({"community_tip"})), CTX, TODAY)
+    assert "남의 추천" in texts(tip_only) and "뭘로 돈 버는지" not in texts(tip_only)
+
+
+def test_apply_record_keeps_invalidation_in_context():
+    from app.models import Decision
+    from app.services.consult import apply_record
+
+    base = dict(reason_tags=["theme"], emotion="fomo", conviction=3, reason_summary="테마")
+    d = Decision(ticker="IONQ", side="buy", source="consult", decided_on=TODAY)
+    d.context = {"last_close": 30.0}
+    apply_record(d, RecordInput.model_validate({**base, "invalidation": " 성장률 꺾이면 "}))
+    assert d.context == {"last_close": 30.0, "invalidation": "성장률 꺾이면"}
+
+    d2 = Decision(ticker="IONQ", side="buy", source="consult", decided_on=TODAY)
+    apply_record(d2, RecordInput.model_validate({**base, "invalidation": "  "}))
+    assert (d2.context or {}).get("invalidation") is None
+
+
 def test_keyword_suggestion():
     text = "양자컴퓨터 뉴스 보고 며칠째 급등하길래 지금 아니면 놓칠 것 같아서"
     tags, emotion = suggest_tags(text)
@@ -132,6 +161,8 @@ def test_to_turn_unknown_tool_is_errored_not_dropped():
 def test_prompt_and_tool_use_taxonomy_keys():
     schema = RECORD_TOOL["input_schema"]["properties"]
     assert schema["reason_tags"]["items"]["enum"] == list(BUY_REASONS)
+    # strict 스키마라 nullable 필드도 required에 있어야 모델이 빼먹지 않는다
+    assert "invalidation" in RECORD_TOOL["input_schema"]["required"]
     assert "momentum_chase: 급등 추격" in SYSTEM_PROMPT and "{" not in SYSTEM_PROMPT
     text = situation_text("IONQ", CTX)
     assert "$30.00" in text and "+22.0%" in text

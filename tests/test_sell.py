@@ -226,12 +226,14 @@ def test_situation_text_includes_position_and_buy_plan():
             "stop_price": None,
             "horizon_days": 30,
             "reason_text": "양자 테마",
+            "invalidation": "양자 수주가 끊기면",
         },
     }
     text = situation_text("IONQ", ctx, "sell")
     assert "평단 $25.00" in text and "+20.0%" in text
     assert "목표가 $40" in text and "손절가 없음" in text and "30일" in text
     assert "양자 테마" in text
+    assert '살 때 적은 틀렸다는 신호: "양자 수주가 끊기면"' in text
     assert "평균 매수가를 물어보세요" in situation_text("IONQ", {"last_close": 30.0}, "sell")
     assert "보유 정보" not in situation_text("IONQ", ctx, "buy")
 

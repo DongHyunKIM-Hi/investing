@@ -58,6 +58,7 @@
   <p>{% for t in d.reason_tags %}<span class="tag">{{ BUY_REASONS.get(t, t) }}</span>{% endfor %}
      <span class="muted">· {{ EMOTIONS.get(d.emotion, "–") }} · 확신도 {{ d.conviction or "–" }}/5</span></p>
   {% if d.reason_text %}<blockquote>{{ d.reason_text }}</blockquote>{% endif %}
+  {% if c.invalidation %}<p class="muted"><small>틀렸다는 신호: “{{ c.invalidation }}”</small></p>{% endif %}
   {% set px = c.last_close %}
   <div class="metrics">
     <div><small>현재가</small><b>{% if px %}${{ "%.2f"|format(px) }}{% else %}–{% endif %}</b></div>

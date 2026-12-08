@@ -21,6 +21,7 @@
     <span>기간 {{ bp.horizon_days ~ "일" if bp.horizon_days else "없음" }}</span>
   </p>
   {% if bp.reason_text %}<small class="muted">살 때 이유: “{{ bp.reason_text }}”</small>{% endif %}
+  {% if bp.invalidation %}<br><small class="muted">살 때 적은 틀렸다는 신호: “{{ bp.invalidation }}” — 실제로 일어났나요?</small>{% endif %}
   {% elif c.avg_cost %}
   <p class="muted"><small>이 주식을 살 때 남긴 상담 기록은 없어요.</small></p>
   {% endif %}

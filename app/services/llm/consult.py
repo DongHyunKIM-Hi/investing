@@ -59,6 +59,7 @@ class RecordInput(BaseModel):
     target_price: float | None = Field(default=None, gt=0)
     stop_price: float | None = Field(default=None, gt=0)
     horizon_days: int | None = Field(default=None, gt=0)
+    invalidation: str | None = None  # "이 생각이 틀렸다는 신호" (산 이유가 깨지는 조건)
     reason_summary: str
 
 
@@ -98,6 +99,7 @@ RECORD_TOOL: dict[str, Any] = {
             "target_price",
             "stop_price",
             "horizon_days",
+            "invalidation",
             "reason_summary",
         ],
         "properties": {
@@ -119,6 +121,11 @@ RECORD_TOOL: dict[str, Any] = {
             "target_price": _nullable("number", "목표가(달러). 정하지 않았으면 null"),
             "stop_price": _nullable("number", "손절가(달러). 정하지 않았으면 null"),
             "horizon_days": _nullable("integer", "예상 보유 기간(일). 정하지 않았으면 null"),
+            "invalidation": _nullable(
+                "string",
+                "사용자가 말한 '이 생각이 틀렸다는 신호'. 가격이 아니라 산 이유가 깨지는 "
+                "조건을 사용자 표현으로. 모르겠다고 했으면 null",
+            ),
             "reason_summary": {
                 "type": "string",
                 "description": "사용자가 말한 매수 이유를 1~2문장 한국어로 요약 (사용자 표현 유지)",
@@ -218,6 +225,8 @@ def position_text(ctx: Mapping[str, Any]) -> list[str]:
         )
         if plan.get("reason_text"):
             lines.append(f'살 때 말한 이유: "{plan["reason_text"]}"')
+        if plan.get("invalidation"):
+            lines.append(f'살 때 적은 틀렸다는 신호: "{plan["invalidation"]}"')
     else:
         lines.append("살 때 계획: 상담 기록 없음")
     return lines
