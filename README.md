@@ -124,6 +124,24 @@ To see the screens with real sample sizes right away, seed the synthetic persona
 2. **Tag reasons** — attach "why, at the time" to past buys and sells. "Unknown" is fine.
 3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, record what you did; outcomes are tracked with or without a CSV.
 
+## Consult from Claude Code (MCP — no server, no API key)
+
+The local-first path: the consult conversation runs on **your own Claude Code subscription** (decision record: [ADR-0001](docs/adr/0001-local-first-distribution.md)).
+Open Claude Code inside this repo and `.mcp.json` is picked up automatically; from anywhere else:
+
+```bash
+claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server
+```
+
+Say "I want to buy TSLA" and Claude opens a consult via `consult_start`, asks for your reasons and plan,
+and the moment it calls `consult_record` the verdict comes back. Act/hold (`consult_action`), fills
+(`record_fill`), positions, scorecard, and recompute all run on the **same engine** as the web UI —
+including Beast-Heart mode enforcement (`beast=True`).
+
+Note: on this path the conversation transcript stays in Claude Code; the DB stores only the structured
+record (reasons, emotion, plan) — unlike the web consult, which stores the full conversation append-only.
+Verdicts and the scorecard behave identically.
+
 ## Daily operation (optional)
 
 After the US market closes, fetch prices and refresh outcomes and skipped-trade tracking. Same as the "recompute prices & outcomes" button in the UI.

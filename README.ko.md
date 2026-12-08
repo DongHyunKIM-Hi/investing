@@ -125,6 +125,22 @@ uv run fastapi dev app/main.py  # http://localhost:8000
 2. **이유 태깅** — 과거 매수·매도에 "그때 왜"를 붙입니다. 기억 안 나면 '모름'도 괜찮아요.
 3. **매매 상담** — 다음 매매부터 사기 전·팔기 전에 상담을 거칩니다. 판정 뒤 실행/보류를 기록하면 CSV 없이도 결과가 추적됩니다.
 
+## Claude Code에서 상담하기 (MCP — 서버·API 키 불필요)
+
+상담 대화를 **본인 Claude Code 구독**으로 돌리는 로컬 배포판 경로입니다 (결정 배경: [ADR-0001](docs/adr/0001-local-first-distribution.md)).
+이 리포 디렉터리에서 Claude Code를 열면 `.mcp.json`이 자동 인식되고, 다른 곳에서 쓰려면:
+
+```bash
+claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server
+```
+
+"TSLA 사고 싶어"라고 말하면 Claude가 `consult_start`로 상담을 열어 이유·계획을 묻고,
+`consult_record`로 기록하는 순간 판정이 돌아옵니다. 실행/보류(`consult_action`)·체결(`record_fill`)·
+보유 현황·성적표·재계산까지 웹 화면과 **같은 엔진**을 씁니다. 야수의 심장 모드(`beast=True`)도 동일하게 강제됩니다.
+
+주의: 이 경로의 대화 '원본'은 Claude Code에 남고 DB에는 구조화 기록(이유·감정·계획)만 저장됩니다 —
+대화 전문을 append-only로 저장하는 웹 상담과 다른 점이고, 판정·성적표는 동일하게 동작합니다.
+
 ## 매일 돌리기 (선택)
 
 미국 장 마감 뒤 시세를 받아 결과·보류 건 추적을 갱신합니다. 화면의 '시세·결과 재계산' 버튼과 같습니다.
