@@ -70,6 +70,17 @@ def test_sell_outcome_detects_selling_too_early():
     assert out["realized_return"] == pytest.approx(0.1111, abs=1e-4)
     assert out["post_exit_20d"] == pytest.approx(0.5)
     assert out["holding_days"] == 4
+    assert out["post_exit_spy_20d"] is None  # SPY를 안 주면 비워 둔다
+
+
+def test_sell_outcome_records_spy_for_adjusted_variant():
+    prices = series([100] * 5 + [150] * 30)
+    spy = series([100] * 5 + [110] * 30)
+    buy, sell = fill(1, 0, "90", "1"), fill(2, 4, "100", "1")
+    out = sell_outcome([sell], [Leg(buy, sell, D("1"))], prices, spy)
+    # 판 뒤 20일: 종목 +50%, SPY +10% — 'SPY 조정' 변형은 이 둘의 차로 잘 판 매도를 다시 정의한다
+    assert out["post_exit_spy_20d"] == pytest.approx(0.10)
+    assert out["post_exit_20d"] == pytest.approx(0.5)  # 기존 기준은 그대로
 
 
 def test_skip_outcome_tracks_forward_returns():

@@ -96,6 +96,7 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
                 [lite[i] for i in ids],
                 [leg for leg in legs if leg.sell.id in ids],
                 bars["adj_close"],
+                spy,
             )
     return warnings
 

@@ -125,7 +125,9 @@ def buy_outcome(
     }
 
 
-def sell_outcome(sells: list[FillLite], legs: list[Leg], adj: pd.Series) -> dict[str, Any]:
+def sell_outcome(
+    sells: list[FillLite], legs: list[Leg], adj: pd.Series, spy: pd.Series | None = None
+) -> dict[str, Any]:
     sold_on = max(s.trade_date for s in sells)
     realized = None
     if legs:
@@ -140,6 +142,9 @@ def sell_outcome(sells: list[FillLite], legs: list[Leg], adj: pd.Series) -> dict
         "post_exit_20d": _r(forward_return(adj, sold_on)),
         # 위 값이 확정된 날. 매도 판정에서 이날 이전의 상담에는 이 매도를 쓰지 않는다
         "post_exit_on": post_on.isoformat() if (post_on := forward_date(adj, sold_on)) else None,
+        # 같은 기간 SPY — '시장이 다 빠진 건지'를 가르는 SPY 조정 매도 기준 변형 비교용 데이터.
+        # 판정 기준 자체는 그대로다 (교체는 EVALUATION.md 사전 등록 절차를 따라서만)
+        "post_exit_spy_20d": _r(forward_return(spy, sold_on)) if spy is not None else None,
     }
 
 

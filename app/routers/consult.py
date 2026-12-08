@@ -389,8 +389,10 @@ def consult_action(
 @router.get("/backtest", response_class=HTMLResponse)
 def backtest_page(request: Request, db: DB):
     decisions = db.scalars(select(Decision)).all()
-    rows = backtest([case_from_decision(d) for d in decisions if d.side == "buy"])
-    sell_rows = backtest([case_from_decision(d) for d in decisions if d.side == "sell"])
+    buy_cases = [case_from_decision(d) for d in decisions if d.side == "buy"]
+    sell_cases = [case_from_decision(d) for d in decisions if d.side == "sell"]
+    rows = backtest(buy_cases)
+    sell_rows = backtest(sell_cases)
     # 상담 성적표: 당시 화면에 떴던 판정(verdict, 그때 데이터로 고정) vs 실제 결과
     consults = [d for d in decisions if d.source == "consult"]
     judged = [judged_from_decision(d) for d in consults if d.verdict]
@@ -406,6 +408,9 @@ def backtest_page(request: Request, db: DB):
             "sell_summary": summarize(sell_rows),
             "buy_score": score(rows),
             "sell_score": score(sell_rows),
+            # 승패 미확정이라 채점에서 빠진 수 — 생존 편향을 숨기지 않고 병기한다
+            "buy_excluded": len(buy_cases) - len(rows),
+            "sell_excluded": len(sell_cases) - len(sell_rows),
             "calib": calibration(rows),
             "cards": [build_scorecard(judged, side) for side in ("buy", "sell")],
             "unfinished": unfinished,

@@ -91,6 +91,7 @@
   <p>과거 각 매수·매도 시점에, 그 전에 끝난 매매만으로 지금 엔진이 판정했다면? 실제 결과와 비교합니다.</p>
 </hgroup>
 <p class="muted"><small>엔진이 의미 있으려면 '비추천' 받은 매매의 실제 승률이 '추천'보다 낮아야 해요. 표본이 적을 땐 우연일 수 있어요.</small></p>
+{% if buy_excluded %}<p class="muted"><small>승패 미확정(보유 중·추적 전)이라 채점에서 빠진 매수 {{ buy_excluded }}건 — 끝난 매매만 채점하므로 그만큼 생존 편향이 있을 수 있어요.</small></p>{% endif %}
 {% if buy_score.judged %}
 <p><small class="muted">판정 {{ buy_score.judged }}/{{ buy_score.total }}건 · Brier {{ "%.3f"|format(buy_score.brier) if buy_score.brier is not none else "–" }} · <strong>BSS {{ "%+.2f"|format(buy_score.bss) if buy_score.bss is not none else "–" }}</strong> (기저 승률 {{ "%.0f%%"|format(buy_score.base_rate * 100) if buy_score.base_rate is not none else "–" }}) · 추천−비추천 승률 차 {{ "%+.0f%%"|format(buy_score.spread * 100) if buy_score.spread is not none else "–" }}</small></p>
 {% endif %}
@@ -133,6 +134,7 @@
 
 <h4>매도 판정 검증</h4>
 <p class="muted"><small>과거 각 매도 시점에, 그 전에 결과가 확정된 매도(판 뒤 20거래일 경과)만으로 판정했다면? '잘 판' 매도 = 판 뒤 20거래일 동안 안 오른 매도예요. '매도 비추천'을 받은 매도의 잘 판 비율이 '매도 추천'보다 낮아야 해요.</small></p>
+{% if sell_excluded %}<p class="muted"><small>판 뒤 20거래일이 안 지나 채점에서 빠진 매도 {{ sell_excluded }}건.</small></p>{% endif %}
 {% if sell_score.judged %}
 <p><small class="muted">판정 {{ sell_score.judged }}/{{ sell_score.total }}건 · Brier {{ "%.3f"|format(sell_score.brier) if sell_score.brier is not none else "–" }} · <strong>BSS {{ "%+.2f"|format(sell_score.bss) if sell_score.bss is not none else "–" }}</strong> (기저 {{ "%.0f%%"|format(sell_score.base_rate * 100) if sell_score.base_rate is not none else "–" }})</small></p>
 {% endif %}

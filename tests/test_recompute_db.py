@@ -39,6 +39,7 @@ def test_recompute_builds_outcomes_and_is_idempotent(db_session: Session):
     assert buy.outcome["win"] is True  # 100 → 110 매도
     assert buy.context is not None and "ret_20d" in buy.context  # 결정 시점 지표도 채워짐
     assert sell.outcome is not None
+    assert sell.outcome["post_exit_spy_20d"] is not None  # SPY 조정 변형용 데이터 적재
     first = (dict(buy.outcome), dict(sell.outcome))
 
     # 두 번 돌려도 결과가 같고 LotMatch가 불어나지 않는다
