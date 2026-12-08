@@ -118,12 +118,18 @@ def test_patterns_report_tag_and_situation_records():
         case(4, {"dip_buy"}, DIP, win=True, ret=0.2, ticker="AAPL"),
     ]
     by_key = {p.key: p for p in patterns(q, history)}
-    assert by_key["momentum_chase"].stats.wins == 0
-    assert by_key["momentum_chase"].sentence.startswith("'급등 추격' 이유로 산 매매 2건 중 0건")
-    assert by_key["fomo"].stats.n == 2
+    # 표본 2건짜리 패턴은 노출하지 않는다 — "2건 중 0건 수익(승률 0%)" 문장 차단 (min_n=MIN_SAMPLES)
+    assert "momentum_chase" not in by_key
+    assert "fomo" not in by_key
     assert by_key["surge_5d"].stats.n == 3  # 이유와 무관하게 급등 직후 산 매매 전체
     assert by_key["IONQ"].stats.n == 3
     assert "deep_dip" not in by_key
+
+    # 같은 이유가 3건이 되면 그때부터 패턴으로 보인다
+    history.append(case(5, {"momentum_chase"}, SURGE, win=False, ret=-0.15, emotion="fomo"))
+    by_key = {p.key: p for p in patterns(q, history)}
+    assert by_key["momentum_chase"].stats.wins == 0
+    assert by_key["momentum_chase"].sentence.startswith("'급등 추격' 이유로 산 매매 3건 중 0건")
 
 
 def test_backtest_uses_only_prior_trades():

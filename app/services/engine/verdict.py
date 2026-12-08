@@ -30,6 +30,20 @@ VERDICTS: dict[str, str] = {
 
 
 @dataclass(frozen=True)
+class Thresholds:
+    """판정 규칙 상수 묶음. tune.py가 변형을 비교할 때 주입한다 (모듈 상수를 바꾸지 않게)."""
+
+    recommend_p: float = RECOMMEND_P
+    against_p: float = AGAINST_P
+    against_median: float = AGAINST_MEDIAN
+    prior: float = PRIOR
+    min_samples: int = MIN_SAMPLES
+
+
+DEFAULT_RULES = Thresholds()
+
+
+@dataclass(frozen=True)
 class Stats:
     n: int
     wins: int
@@ -92,11 +106,11 @@ def smoothed_win_prob(wins: float, n: float, prior: float = PRIOR) -> tuple[floa
     return mean, max(0.0, mean - Z80 * sd), min(1.0, mean + Z80 * sd)
 
 
-def decide(matches: Sequence[Match]) -> Verdict:
+def decide(matches: Sequence[Match], rules: Thresholds = DEFAULT_RULES) -> Verdict:
     cases = [m.case for m in matches]
     n_eff = sum(m.similarity for m in matches)
     w_wins = sum(m.similarity for m in matches if m.case.win)
-    p, lo, hi = smoothed_win_prob(w_wins, n_eff)
+    p, lo, hi = smoothed_win_prob(w_wins, n_eff, rules.prior)
     avg_ret = _wmean((m.case.ret, m.similarity) for m in matches)
     raw = stats(cases)
     typical = raw.median_return
@@ -104,11 +118,11 @@ def decide(matches: Sequence[Match]) -> Verdict:
     exits = [c.post_exit_20d for c in cases if c.post_exit_20d is not None]
     early = sum(1 for v in exits if v > EARLY_EXIT) / len(exits) if exits else None
 
-    if len(matches) < MIN_SAMPLES:
+    if len(matches) < rules.min_samples:
         label = "insufficient"
-    elif p >= RECOMMEND_P and (typical or 0) > 0:
+    elif p >= rules.recommend_p and (typical or 0) > 0:
         label = "recommend"
-    elif p <= AGAINST_P or (typical is not None and typical <= AGAINST_MEDIAN):
+    elif p <= rules.against_p or (typical is not None and typical <= rules.against_median):
         label = "against"
     else:
         label = "caution"
@@ -201,8 +215,12 @@ POSITIONS: dict[str, tuple[str, Callable[[Ctx], bool]]] = {
 }
 
 
-def patterns(query: Case, history: Iterable[Case], min_n: int = 2) -> list[Pattern]:
-    """query와 같은 쪽(매수/매도) 과거 결정 중 같은 조건을 가진 것들의 성적."""
+def patterns(query: Case, history: Iterable[Case], min_n: int = MIN_SAMPLES) -> list[Pattern]:
+    """query와 같은 쪽(매수/매도) 과거 결정 중 같은 조건을 가진 것들의 성적.
+
+    min_n은 판정의 최소 표본(MIN_SAMPLES)과 같다 — "2건 중 0건 수익(승률 0%)" 같은
+    표본 미달 문장이 화면에 뜨지 않게.
+    """
     past = [
         c
         for c in history

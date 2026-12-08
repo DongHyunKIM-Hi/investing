@@ -4,7 +4,8 @@
 "비추천" 판정을 받은 매매의 실제 승률이 "추천"보다 낮아야 엔진이 의미가 있다.
 """
 
-from collections.abc import Mapping, Sequence
+import random
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from app.services.engine.case import Case
@@ -69,6 +70,102 @@ def score(rows: Sequence[BacktestRow]) -> Score:
         spread=spread,
         base_rate=base_rate,
         bss=bss,
+    )
+
+
+Metric = Callable[[Sequence[BacktestRow]], float | None]
+BOOTSTRAP_B = 1000
+BOOTSTRAP_LEVEL = 0.8
+
+
+def _by_ticker(rows: Sequence[BacktestRow]) -> dict[str, list[BacktestRow]]:
+    by: dict[str, list[BacktestRow]] = {}
+    for r in rows:
+        by.setdefault(r.case.ticker, []).append(r)
+    return by
+
+
+def _percentile_pair(vals: list[float], level: float) -> tuple[float, float]:
+    vals = sorted(vals)
+    k = int(len(vals) * (1 - level) / 2)
+    return vals[k], vals[len(vals) - 1 - k]
+
+
+def bootstrap_ci(
+    rows: Sequence[BacktestRow],
+    metric: Metric,
+    b: int = BOOTSTRAP_B,
+    level: float = BOOTSTRAP_LEVEL,
+    seed: int = 0,
+) -> tuple[float, float] | None:
+    """티커 블록 부트스트랩 신뢰구간 (백분위법).
+
+    같은 종목의 매매는 같은 뉴스·추세를 공유해 독립이 아니므로, 건 단위가 아니라
+    티커째로 복원추출한다. metric이 None(판정 0건 등)인 리샘플은 버리고,
+    절반 넘게 버려지거나 티커가 2개 미만이면 구간을 내지 않는다.
+    """
+    by = _by_ticker(rows)
+    tickers = sorted(by)
+    if len(tickers) < 2 or metric(rows) is None:
+        return None
+    rng = random.Random(seed)
+    vals: list[float] = []
+    for _ in range(b):
+        sample: list[BacktestRow] = []
+        for _ in tickers:
+            sample.extend(by[rng.choice(tickers)])
+        v = metric(sample)
+        if v is not None:
+            vals.append(v)
+    if len(vals) < b // 2:
+        return None
+    return _percentile_pair(vals, level)
+
+
+def paired_bootstrap_ci(
+    rows_a: Sequence[BacktestRow],
+    rows_b: Sequence[BacktestRow],
+    metric: Metric,
+    b: int = BOOTSTRAP_B,
+    level: float = BOOTSTRAP_LEVEL,
+    seed: int = 0,
+) -> tuple[float, float] | None:
+    """같은 티커 추첨을 두 변형에 적용해 metric 차이(A−B)의 신뢰구간을 본다.
+
+    0이 구간에 들면 이 표본으로는 두 변형의 차이를 신뢰할 수 없다 — 기본값을 바꾸지 않는다
+    (전환 기준 사전 등록: docs/EVALUATION.md).
+    """
+    by_a, by_b = _by_ticker(rows_a), _by_ticker(rows_b)
+    tickers = sorted(set(by_a) | set(by_b))
+    if len(tickers) < 2:
+        return None
+    rng = random.Random(seed)
+    diffs: list[float] = []
+    for _ in range(b):
+        draw = [rng.choice(tickers) for _ in tickers]
+        va = metric([r for t in draw for r in by_a.get(t, [])])
+        vb = metric([r for t in draw for r in by_b.get(t, [])])
+        if va is not None and vb is not None:
+            diffs.append(va - vb)
+    if len(diffs) < b // 2:
+        return None
+    return _percentile_pair(diffs, level)
+
+
+def split_rows(
+    rows: Sequence[BacktestRow], train_frac: float = 0.6
+) -> tuple[list[BacktestRow], list[BacktestRow]]:
+    """시간순으로 앞 train_frac / 뒤 나머지 (워크포워드용).
+
+    경계 날짜의 매매는 전부 뒤(검증)로 보낸다 — 같은 날이 양쪽에 걸치지 않게.
+    """
+    ordered = sorted(rows, key=lambda r: r.case.decided_on)
+    if not ordered:
+        return [], []
+    cut = ordered[min(int(len(ordered) * train_frac), len(ordered) - 1)].case.decided_on
+    return (
+        [r for r in ordered if r.case.decided_on < cut],
+        [r for r in ordered if r.case.decided_on >= cut],
     )
 
 
