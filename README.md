@@ -87,6 +87,7 @@ Comparing **every variant** of similarity weights, verdict thresholds, K, and pr
 - **Live on real data since 2026-12-02** ([`docs/ops-log.md`](docs/ops-log.md), no backdated entries — commit timestamps are the evidence). The engine will be re-validated with the same tools once 30 real buys have settled
 
 Every verdict screen always shows the sample size and a "not investment advice" notice.
+Full methodology — metrics (BSS, calibration, ticker-block bootstrap CI), the negative-control framing of the 190-trade null result, and the **pre-registered switching criteria** for when 30 real trades settle — lives in [`docs/EVALUATION.md`](docs/EVALUATION.md) (Korean).
 
 ## Architecture
 
