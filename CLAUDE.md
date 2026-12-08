@@ -8,6 +8,7 @@ docker compose up -d                 # PostgreSQL 16 (localhost:5432, ggeol/ggeo
 uv run alembic upgrade head          # 마이그레이션
 uv run fastapi dev app/main.py       # http://localhost:8000 (비밀번호: .env 의 APP_PASSWORD)
 docker compose --profile app up -d --build   # 앱까지 컨테이너로 (Dockerfile, /health 헬스체크)
+DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # SQLite 모드: Docker·alembic 없이 (ADR-0002)
 ```
 - 사용자용 안내는 `README.md`, 환경 변수 목록은 `.env.example`. 로그는 `app/logging_setup.py`(stdout + `LOG_FILE` 회전 파일. 스크립트는 `suffix`로 옆 파일에 써서 회전이 겹치지 않음). 기본 비밀값(APP_PASSWORD·SESSION_SECRET)이면 시작 로그와 로그인 화면에 경고
 - `.env`에 `ANTHROPIC_API_KEY`가 있으면 대화형 상담, 없으면 폼 + 키워드 태그 추천으로 동작
@@ -87,3 +88,4 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 보유 현황의 계획은 지금 열린 lot 중 가장 최근 상담 하나만 보여줌. 같은 종목을 여러 번 상담해 샀으면 이전 계획은 무시됨. 평단가는 전체 lot 기준이라 그 상담의 매수가와 다를 수 있음
 - 백테스트 화면의 '너무 일찍 판 비율'은 청산 후 20거래일 데이터를 쓰므로 그 시점엔 몰랐던 정보가 섞일 수 있음
 - 백테스트는 승패가 확정된 매매만 채점 — 미확정 제외 건수를 화면에 병기하지만, 제외가 많을수록 생존 편향 가능
+- SQLite 모드(ADR-0002)는 첫 실행 `create_all`로 스키마를 만들고 **마이그레이션이 없음** — 모델이 바뀌면 기존 SQLite 파일에 새 컬럼이 안 생긴다 (배포판 업그레이드 경로는 수요 생기면 새 ADR). 금액은 TEXT로 저장(Decimal 보존), 임베딩(pgvector) 옵션 없음. 방언 민감 지점은 `tests/test_sqlite.py`가 고정

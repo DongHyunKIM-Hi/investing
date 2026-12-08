@@ -2,13 +2,45 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import JSON, BigInteger, Date, DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 from app.db import Base
 
-Money = Numeric(18, 6)
+# Postgres에선 JSONB(->> 질의·인덱싱), SQLite에선 내장 JSON — 같은 모델이 양쪽에서 돈다
+JSONCol = JSON().with_variant(JSONB(), "postgresql")
+
+
+class MoneyType(TypeDecorator[Decimal]):
+    """금액. Postgres는 NUMERIC(18,6), SQLite는 TEXT로 저장해 Decimal 정밀도를 보존한다.
+
+    SQLite의 NUMERIC은 float(REAL)로 저장돼 FIFO 수량 비교가 미세하게 어긋날 수 있다.
+    금액을 SQL에서 비교·정렬하는 곳은 없으므로 TEXT 저장이 안전하다.
+    """
+
+    impl = Numeric(18, 6)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect):
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(String(40))
+        return dialect.type_descriptor(Numeric(18, 6))
+
+    def process_bind_param(self, value, dialect: Dialect):
+        if dialect.name == "sqlite" and value is not None:
+            return str(value)
+        return value
+
+    def process_result_value(self, value, dialect: Dialect):
+        if dialect.name == "sqlite" and value is not None:
+            return Decimal(value)
+        return value
+
+
+Money = MoneyType()
 
 
 class Decision(Base):
@@ -23,7 +55,7 @@ class Decision(Base):
     decided_on: Mapped[date] = mapped_column(Date, index=True)
 
     reason_text: Mapped[str | None] = mapped_column(Text)
-    reason_tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    reason_tags: Mapped[list[str]] = mapped_column(JSONCol, default=list)
     emotion: Mapped[str | None] = mapped_column(String(16))
     conviction: Mapped[int | None]  # 1~5
     target_price: Mapped[Decimal | None] = mapped_column(Money)
@@ -31,15 +63,15 @@ class Decision(Base):
     horizon_days: Mapped[int | None]
     tagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    context: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # 결정 시점 시장 지표
-    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # 결과 지표
+    context: Mapped[dict[str, Any] | None] = mapped_column(JSONCol)  # 결정 시점 시장 지표
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONCol)  # 결과 지표
 
     # recommend | caution | against | insufficient
     verdict: Mapped[str | None] = mapped_column(String(16))
     win_prob: Mapped[float | None]
-    similar_ids: Mapped[list[int]] = mapped_column(JSONB, default=list)
+    similar_ids: Mapped[list[int]] = mapped_column(JSONCol, default=list)
     # 판정 당시 근거(표본 수·신뢰구간·패턴·경고). 데이터가 늘어도 그때 본 판정을 보존한다
-    verdict_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    verdict_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONCol)
     user_action: Mapped[str] = mapped_column(
         String(16), default="executed"
     )  # executed|skipped|pending
@@ -64,7 +96,7 @@ class ConsultMessage(Base):
         ForeignKey("decisions.id", ondelete="CASCADE"), index=True
     )
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
-    content: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    content: Mapped[list[dict[str, Any]]] = mapped_column(JSONCol)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     decision: Mapped[Decision] = relationship(back_populates="messages")
@@ -128,7 +160,7 @@ class PriceCoverage(Base):
     start: Mapped[date] = mapped_column(Date)
     end: Mapped[date] = mapped_column(Date)
     # 주식 분할 이력 [[분할일 ISO, 비율], ...]. 시세를 새로 받을 때 함께 갱신. None이면 아직 모름
-    splits: Mapped[list[list[Any]] | None] = mapped_column(JSONB)
+    splits: Mapped[list[list[Any]] | None] = mapped_column(JSONCol)
 
 
 class JobRun(Base):

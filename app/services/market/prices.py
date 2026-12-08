@@ -5,7 +5,8 @@ from typing import Any
 
 import pandas as pd
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models import PriceBar, PriceCoverage
@@ -108,6 +109,9 @@ class PriceService:
         df = self.provider.daily_bars(ticker, start, end)
         if df.empty:
             return None
+        # ON CONFLICT 문법은 방언별 insert가 필요하다 (시그니처는 둘 다 같음)
+        bind = self.db.get_bind()
+        insert = sqlite_insert if bind.dialect.name == "sqlite" else pg_insert
         stmt = insert(PriceBar).values(
             [
                 {
