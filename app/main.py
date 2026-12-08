@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.config import ROOT_DIR, settings
-from app.db import SessionLocal
+from app.db import Base, SessionLocal, engine
 from app.logging_setup import configure_logging
 from app.routers import api, auth, consult, positions, report, trades
 from app.services.jobs import RECOMPUTE, is_stale, last_run
@@ -72,6 +72,11 @@ app.include_router(consult.router)
 app.include_router(positions.router)
 app.include_router(report.router)
 app.include_router(api.router)
+
+# SQLite 모드(로컬 배포판): 설치·마이그레이션 단계 없이 첫 실행에 파일과 테이블을 만든다.
+# Postgres는 기존대로 alembic이 스키마를 관리하므로 여기서 건드리지 않는다.
+if engine.dialect.name == "sqlite":
+    Base.metadata.create_all(engine)
 
 
 @app.get("/")

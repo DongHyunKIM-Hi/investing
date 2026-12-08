@@ -107,6 +107,18 @@ flowchart LR
 
 ## Getting started
 
+### The easy way — no Docker, no database setup (SQLite mode)
+
+```bash
+cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
+uv sync
+DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # http://localhost:8000
+```
+
+The database is a single file (`data/ggeol.db`), created automatically on first run — nothing to install or migrate. Built for the non-developer install path ([ADR-0002](docs/adr/0002-sqlite-mode.md)); note SQLite installs have no schema-migration path yet when models change.
+
+### With PostgreSQL (the default for development and live ops)
+
 ```bash
 cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
 docker compose up -d            # PostgreSQL 16

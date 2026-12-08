@@ -56,8 +56,8 @@ def list_trades(
         query = query.where(Decision.ticker == symbol)
     if side in SIDES:
         query = query.where(Decision.side == side)
-    if status in STATUSES:  # 보유 여부는 outcome JSON 안에 있다 — JSONB ->> 로 DB에서 거른다
-        query = query.where(Decision.outcome["status"].astext.in_(STATUSES[status]))
+    if status in STATUSES:  # 보유 여부는 outcome JSON 안에 있다 — 방언 중립 as_string으로 거른다
+        query = query.where(Decision.outcome["status"].as_string().in_(STATUSES[status]))
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     pages = max(-(-total // PAGE_SIZE), 1)
     page = min(max(page, 1), pages)

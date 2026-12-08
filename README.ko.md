@@ -108,6 +108,18 @@ flowchart LR
 
 ## 시작하기
 
+### 쉬운 길 — Docker도 DB 설치도 없이 (SQLite 모드)
+
+```bash
+cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
+uv sync
+DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # http://localhost:8000
+```
+
+데이터베이스는 파일 하나(`data/ggeol.db`)이고 첫 실행 때 자동으로 만들어집니다 — 설치·마이그레이션 단계가 없습니다. 비개발자 설치 경로용입니다 ([ADR-0002](docs/adr/0002-sqlite-mode.md)); 단, SQLite 설치본은 모델이 바뀔 때의 스키마 마이그레이션 경로가 아직 없습니다.
+
+### PostgreSQL로 (개발·라이브 운영 기본)
+
 ```bash
 cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
 docker compose up -d            # PostgreSQL 16
