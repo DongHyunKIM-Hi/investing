@@ -117,7 +117,9 @@ class Scorecard:
     followable: int  # 추천·비추천 중 실행/보류를 고른 건
     followed: int
     brier_n: int  # 결과가 난 건 중 승률이 기록된 건
-    brier: float | None  # 당시 승률 vs 실제의 평균 제곱 오차 (0.25가 동전 던지기)
+    brier: float | None  # 당시 승률 vs 실제의 평균 제곱 오차 (낮을수록 좋음 — 해석은 bss로)
+    base_rate: float | None  # 채점된 건의 실제 승률 (BSS의 기준점)
+    bss: float | None  # 1 - brier/기준. 0 = 늘 기저 승률만 말한 것과 동급, 양수 = 그보다 나음
     undecided: int  # 판정은 받았는데 실행/보류를 아직 안 고른 건
     rows: list[Judged]  # 최근 순
 
@@ -166,12 +168,16 @@ def build_scorecard(rows: Sequence[Judged], side: str) -> Scorecard:
     decisive = [j for j in rows if j.verdict in DECISIVE]
     scored = [j for j in decisive if j.hit is not None]
     followable = [j for j in decisive if j.followed is not None]
-    errors = [
-        (j.win_prob - (1.0 if j.would_win else 0.0)) ** 2
+    graded = [
+        (j.win_prob, j.would_win)
         for j in rows
         if j.would_win is not None and j.win_prob is not None
     ]
+    errors = [(p - (1.0 if won else 0.0)) ** 2 for p, won in graded]
     brier = sum(errors) / len(errors) if errors else None
+    base_rate = sum(1 for _, won in graded if won) / len(graded) if graded else None
+    ref = base_rate * (1 - base_rate) if base_rate is not None else None
+    bss = 1 - brier / ref if brier is not None and ref else None
     return Scorecard(
         side=side,
         n=len(rows),
@@ -186,6 +192,8 @@ def build_scorecard(rows: Sequence[Judged], side: str) -> Scorecard:
         followed=sum(1 for j in followable if j.followed),
         brier_n=len(errors),
         brier=brier,
+        base_rate=base_rate,
+        bss=bss,
         undecided=sum(1 for j in rows if j.action == "pending"),
         rows=sorted(rows, key=lambda j: (j.decided_on, j.id), reverse=True)[:RECENT],
     )
