@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
+from app.services.beast import is_beast
 from app.services.engine.case import UNKNOWN, Case
 from app.services.engine.verdict import (
     EARLY_EXIT,
@@ -34,6 +35,10 @@ PLAN_LABELS: dict[str, str] = {
 FOLLOW_LABELS: dict[str, str] = {
     "followed": "판정대로 한",
     "overrode": "판정을 거스른",
+}
+MODE_LABELS: dict[str, str] = {
+    "beast": "야수의 심장 (1~2일 단타)",
+    "normal": "일반 매매",
 }
 MISTAKES_TOP = 3
 EARLY_EXITS_TOP = 5
@@ -178,6 +183,7 @@ class Report:
     by_ticker: list[Pattern]
     by_plan: list[Pattern]
     by_follow: list[Pattern]  # 추천·비추천을 따랐나 (상담 후 체결된 매수만)
+    by_mode: list[Pattern]  # 야수의 심장(1~2일 단타) vs 일반. 단타가 하나도 없으면 빈 목록
     mistakes: list[Pattern]
     early_exits: EarlyExits
     holding: Holding
@@ -302,6 +308,14 @@ def build_report(
     by_follow = _groups(
         "plan", FOLLOW_LABELS.items(), lambda k, c: c.followed == (k == "followed"), closed
     )
+    # 단타는 단타끼리만 판정되므로 성적도 따로 본다. 단타가 아직 없으면 섹션 자체를 숨긴다
+    by_mode = (
+        _groups(
+            "mode", MODE_LABELS.items(), lambda k, c: is_beast(c.context) == (k == "beast"), closed
+        )
+        if any(is_beast(c.context) for c in closed)
+        else []
+    )
 
     return Report(
         overall=stats(closed),
@@ -314,8 +328,9 @@ def build_report(
         by_ticker=by_ticker,
         by_plan=by_plan,
         by_follow=by_follow,
+        by_mode=by_mode,
         mistakes=find_mistakes(
-            [*by_tag, *by_emotion, *by_situation, *by_ticker, *by_plan, *by_follow]
+            [*by_tag, *by_emotion, *by_situation, *by_ticker, *by_plan, *by_follow, *by_mode]
         ),
         early_exits=early_exits(closed),
         holding=holding(closed),

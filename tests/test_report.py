@@ -239,3 +239,19 @@ def test_case_from_decision_divides_stop_by_split_factor():
         "plan_factor": 1.0,
     }  # 보정 없이 80과 비교하면 항상 '어김'으로 잘못 나온다
     assert case_from_decision(d).plan == "broken"
+
+
+def test_by_mode_splits_beast_from_normal():
+    cases = [
+        case(1, 0.1, ctx={"mode": "beast"}),
+        case(2, -0.05, ctx={"mode": "beast"}),
+        case(3, 0.2),
+        case(4, -0.1),
+    ]
+    r = build_report(cases)
+    assert {p.key: p.stats.n for p in r.by_mode} == {"beast": 2, "normal": 2}
+
+
+def test_by_mode_hidden_without_beast_trades():
+    r = build_report([case(1, 0.1), case(2, -0.1)])
+    assert r.by_mode == []
