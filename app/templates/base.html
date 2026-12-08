@@ -3,7 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#243040">
   <title>{% block title %}껄무새 탈출{% endblock %}</title>
+  <!-- PWA: 폰 브라우저에서 '홈 화면에 추가'하면 앱처럼 전체 화면으로 뜬다 (서비스 워커 없음 — JS 0줄 유지) -->
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+  <link rel="icon" href="/static/icons/icon-192.png" type="image/png">
   <!-- CDN 대신 벤더링: 외부 의존 없이 동작(오프라인 데모 가능), CSP도 'self'로 닫힌다 -->
   <link rel="stylesheet" href="/static/vendor/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">

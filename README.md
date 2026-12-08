@@ -167,6 +167,8 @@ docker compose --profile app up -d --build      # db + app (http://localhost:800
 curl -s localhost:8000/health                   # DB connectivity, last recompute time, recompute_stale=true after 3+ idle days
 ```
 
+**On a phone**, open the app in the browser and "Add to Home Screen" — it installs as a PWA (standalone window, app icon; no service worker, keeping the zero-JS promise).
+
 With `LOG_FILE` set, app logs also go to a rotating file (5MB×5); the recompute and review scripts write to sibling files.
 For external access, put an HTTPS reverse proxy (Caddy, nginx) in front and change the secrets in `.env`.
 Login is single-password session auth, built on the assumption of a single user.
