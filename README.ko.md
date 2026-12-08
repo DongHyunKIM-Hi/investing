@@ -166,6 +166,8 @@ docker compose --profile app up -d --build      # db + app (http://localhost:800
 curl -s localhost:8000/health                   # DB 연결, 마지막 재계산 시각, 사흘 넘게 안 돌았으면 recompute_stale=true
 ```
 
+**폰에서는** 브라우저로 열고 "홈 화면에 추가"를 누르면 PWA로 설치됩니다 (전체 화면·앱 아이콘. 서비스 워커 없음 — JS 0줄 유지).
+
 앱 로그는 `LOG_FILE`을 주면 회전 파일(5MB×5)에도 쌓이고, recompute·review 스크립트는 옆 파일에 씁니다.
 외부 접속이 필요하면 앞에 HTTPS 리버스 프록시(Caddy·nginx)를 두고 `.env`의 비밀값을 바꾸세요.
 로그인은 비밀번호 하나짜리 세션 인증으로, 1인용을 전제로 합니다.
