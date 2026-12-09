@@ -1,0 +1,242 @@
+"""`ggeol` 명령 — 설치본의 진입점 (ADR-0004).
+
+  ggeol                     웹 앱 (http://localhost:8000, 브라우저가 열림). 첫 실행이면 설정부터
+  ggeol mcp                 Claude Code용 MCP 서버 — 등록: claude mcp add ggeol -- ggeol mcp
+  ggeol backup              DB 백업 → <데이터 홈>/data/backups/ (최근 30개 보관)
+  ggeol restore FILE --yes  백업으로 되돌리기 (지금 상태를 먼저 백업)
+  ggeol info                데이터 위치·MCP 등록 명령 보기
+
+설정(.env)은 app.config가 import될 때 읽히므로, 첫 실행 설정은 그보다 먼저 만든다 — 그래서
+app.config·app.main은 함수 안에서 늦게 import한다. `ggeol mcp`는 표준 출력이 MCP 통신 채널이라
+안내는 모두 표준 에러로만 쓴다.
+"""
+
+import argparse
+import getpass
+import os
+import secrets
+import shutil
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import webbrowser
+from collections.abc import Callable
+from pathlib import Path
+from typing import TextIO
+
+from app.paths import HOME_DIR, is_checkout
+
+ENV_TEMPLATE = """\
+# 껄무새 탈출 설정 — `ggeol` 첫 실행이 만들었어요. 고친 뒤 다시 실행하면 적용돼요.
+# 로그인 비밀번호
+APP_PASSWORD='{password}'
+# 로그인 세션 서명 키 (건드리지 않아도 돼요)
+SESSION_SECRET='{secret}'
+# Claude API 키가 있으면 웹에서 대화로 상담해요.
+# 없어도 폼이나 Claude Code(ggeol mcp)로 상담할 수 있어요
+# ANTHROPIC_API_KEY=
+"""
+
+
+def _valid_password(p: str) -> bool:
+    # .env의 작은따옴표 값 안에서 ' 와 \ 는 이스케이프로 읽히므로 막는다
+    return 4 <= len(p) and not any(c in p for c in "'\\\n")
+
+
+def ensure_setup(home: Path, ask: Callable[[str], str] | None, err: TextIO, tries: int = 3) -> bool:
+    """데이터 홈과 .env를 처음 한 번 만든다. 이미 있으면 아무것도 안 한다(덮어쓰지 않음).
+
+    ask가 있으면 비밀번호를 물어보고(빈 값이면 자동 생성), 없으면 자동 생성해 err로 알려 준다.
+    """
+    env = home / ".env"
+    if env.exists():
+        return False
+    home.mkdir(parents=True, exist_ok=True)
+    password = ""
+    for _ in range(tries if ask is not None else 0):
+        assert ask is not None
+        given = ask("로그인 비밀번호를 정해 주세요 (그냥 엔터 = 자동 생성): ").strip()
+        if not given or _valid_password(given):
+            password = given
+            break
+        print("4자 이상, 작은따옴표(')·역슬래시(\\) 없이 정해 주세요.", file=err)
+    generated = not password
+    password = password or secrets.token_urlsafe(9)
+    # 윈도 기본 인코딩(cp1252 등)으로는 한글 주석·비밀번호를 못 쓴다 — 읽는 쪽(config)도 UTF-8
+    env.write_text(
+        ENV_TEMPLATE.format(password=password, secret=secrets.token_urlsafe(32)), encoding="utf-8"
+    )
+    os.chmod(env, 0o600)  # 비밀번호가 든 파일 — 나만 읽게
+    print(f"처음 실행이라 설정을 만들었어요: {env}", file=err)
+    if generated:
+        print(f"  로그인 비밀번호: {password}   (바꾸려면 위 파일의 APP_PASSWORD)", file=err)
+    return True
+
+
+def _ask(prompt: str) -> str:
+    return getpass.getpass(prompt)
+
+
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def _open_when_ready(url: str, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            urllib.request.urlopen(f"{url}/health", timeout=2)
+        except urllib.error.HTTPError:
+            pass  # 응답이 왔으면 서버는 떠 있다 (503 = DB 문제는 화면이 알려 줌)
+        except OSError:  # 아직 안 뜸
+            time.sleep(0.5)
+            continue
+        webbrowser.open(url)
+        return
+
+
+def serve(host: str, port: int, open_browser: bool) -> int:
+    err = sys.stderr
+    ensure_setup(HOME_DIR, ask=_ask if sys.stdin.isatty() else None, err=err)
+    url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}"
+    if not _port_free(host, port):
+        print(
+            f"포트 {port}을(를) 이미 누가 쓰고 있어요. 껄무새 탈출이 이미 켜져 있다면 브라우저에서 "
+            f"{url} 을 여세요. 아니면 다른 포트로: ggeol --port {port + 1}",
+            file=err,
+        )
+        return 1
+    import uvicorn
+
+    print(f"껄무새 탈출 → {url}   (끄려면 Ctrl+C) · 데이터: {HOME_DIR}", file=err)
+    if open_browser:
+        threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
+    uvicorn.run("app.main:app", host=host, port=port, log_level="info")
+    return 0
+
+
+def mcp() -> int:
+    ensure_setup(HOME_DIR, ask=None, err=sys.stderr)  # 표준 출력은 MCP 채널 — 안내는 에러로
+    from app.mcp_server import main as run
+
+    run()
+    return 0
+
+
+def _live_db() -> Path:
+    from app.backup import sqlite_path
+    from app.config import settings
+
+    return sqlite_path(settings.database_url)
+
+
+def backup(out: TextIO | None = None) -> int:
+    from app.backup import backup_to
+
+    out = out or sys.stdout
+
+    path, n = backup_to(_live_db(), HOME_DIR / "data" / "backups")
+    print(f"백업 완료: {path} (결정 {n}건)", file=out)
+    return 0
+
+
+def restore(file: Path, yes: bool, out: TextIO | None = None) -> int:
+    from app.backup import restore_from
+
+    out = out or sys.stdout
+
+    live = _live_db()
+    if not yes:
+        print(f"{live} 를 {file} 로 덮어써요 (지금 상태는 먼저 백업). 진행하려면 --yes", file=out)
+        return 0
+    safety, n = restore_from(file, live, HOME_DIR / "data" / "backups")
+    from app.schema import ensure_schema
+
+    ensure_schema()  # 옛 백업이면 그 뒤의 마이그레이션을 적용
+    if safety:
+        print(f"복원 전 상태 백업: {safety}", file=out)
+    print(f"복원 완료: 결정 {n}건. 앱이 켜져 있으면 새로 고침하세요.", file=out)
+    return 0
+
+
+def mcp_command() -> str:
+    """Claude Code에 등록할 명령. Claude Code의 PATH가 달라도 되게 절대 경로로.
+
+    같은 설치의 ggeol(파이썬 실행 파일 옆)을 먼저 — PATH에 다른 버전이 있어도 이 설치를 가리키게.
+    """
+    exe = Path(sys.executable)
+    beside = exe.with_name("ggeol.exe" if exe.suffix == ".exe" else "ggeol")
+    found = str(beside) if beside.is_file() else shutil.which("ggeol")
+    return f"{found} mcp" if found else f"{sys.executable} -m app.cli mcp"
+
+
+def info(out: TextIO | None = None) -> int:
+    from app.config import settings
+
+    out = out or sys.stdout
+
+    mode = "리포 실행" if is_checkout() and "GGEOL_HOME" not in os.environ else "설치본"
+    print(f"데이터 홈 ({mode}): {HOME_DIR}", file=out)
+    print(f"설정 파일: {HOME_DIR / '.env'}", file=out)
+    print(f"DB: {settings.database_url}", file=out)
+    print(f"Claude Code 연결: claude mcp add ggeol -- {mcp_command()}", file=out)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="ggeol", description="껄무새 탈출 — 매매 전 '왜'를 기록하고 내 과거 전적으로 판정"
+    )
+    p.add_argument("--host", default="127.0.0.1", help="기본 127.0.0.1 (이 컴퓨터에서만 접속)")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
+    sub = p.add_subparsers(dest="cmd")
+    sub.add_parser("mcp", help="Claude Code용 MCP 서버 (stdio)")
+    sub.add_parser("backup", help="DB 백업 (최근 30개 보관)")
+    r = sub.add_parser("restore", help="백업으로 되돌리기")
+    r.add_argument("file", type=Path)
+    r.add_argument("--yes", action="store_true")
+    sub.add_parser("info", help="데이터 위치·MCP 등록 명령")
+    return p
+
+
+def _utf8_when_piped() -> None:
+    """파일·파이프로 보낸 출력은 UTF-8로. 윈도에서 리디렉션하면 cp1252가 돼 한글에서 죽는다.
+
+    터미널(콘솔)은 파이썬이 유니코드로 직접 쓰므로 그대로 둔다.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_when_piped()
+    args = build_parser().parse_args(argv)
+    from app.backup import BackupError
+
+    try:
+        if args.cmd == "mcp":
+            return mcp()
+        if args.cmd == "backup":
+            return backup()
+        if args.cmd == "restore":
+            return restore(args.file, args.yes)
+        if args.cmd == "info":
+            return info()
+        return serve(args.host, args.port, not args.no_browser)
+    except BackupError as e:
+        print(f"오류: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

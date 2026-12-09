@@ -8,10 +8,11 @@ uv run fastapi dev app/main.py       # http://localhost:8000 (비밀번호: .env
 docker compose --profile app up -d --build   # 앱을 컨테이너로 (Dockerfile, /health 헬스체크, SQLite는 appdata 볼륨)
 docker compose --profile postgres up -d      # 선택: PostgreSQL 16 (localhost:5432) — .env DATABASE_URL을 바꾸고 `uv run python -m app.schema`
 ```
-- **DB는 SQLite 파일 하나**(`data/ggeol.db`, ADR-0003) — 라이브 운영 DB도 이것 (2026-12-09 Postgres에서 이전, 행 단위 검증). 상대 경로는 프로젝트 기준으로 고정(`config._anchor_sqlite_path`). 스키마는 `app/schema.py`의 `ensure_schema`가 웹·MCP 서버·cron 스크립트 시작 때 관리: 빈 DB는 `create_all` + alembic head 도장, 이후엔 밀린 리비전 자동 적용. 과거 리비전은 Postgres 전용이라 SQLite에 처음부터 돌리지 않음(`env.py`가 막음). Postgres는 선택이며 `alembic upgrade head`(= `python -m app.schema`)로 관리
+- **DB는 SQLite 파일 하나**(`data/ggeol.db`, ADR-0003) — 라이브 운영 DB도 이것 (2026-12-09 Postgres에서 이전, 행 단위 검증). 상대 경로는 데이터 홈 기준으로 고정(`config._anchor_sqlite_path`). 스키마는 `app/schema.py`의 `ensure_schema`가 웹·MCP 서버·cron 스크립트 시작 때 관리: 빈 DB는 `create_all` + alembic head 도장, 이후엔 밀린 리비전 자동 적용. 과거 리비전은 Postgres 전용이라 SQLite에 처음부터 돌리지 않음(`env.py`가 막음). Postgres는 선택이며 `alembic upgrade head`(= `python -m app.schema`)로 관리
 - 사용자용 안내는 `README.md`, 환경 변수 목록은 `.env.example`. 로그는 `app/logging_setup.py`(stdout + `LOG_FILE` 회전 파일. 스크립트는 `suffix`로 옆 파일에 써서 회전이 겹치지 않음). 기본 비밀값(APP_PASSWORD·SESSION_SECRET)이면 시작 로그와 로그인 화면에 경고
 - `.env`에 `ANTHROPIC_API_KEY`가 있으면 대화형 상담, 없으면 폼 + 키워드 태그 추천으로 동작
-- Claude Code 상담(MCP): 리포 안에서는 `.mcp.json` 자동 인식, 밖에서는 `claude mcp add ggeol -- uv --directory <repo> run python -m app.mcp_server`
+- **설치본**(ADR-0004): `uv tool install git+https://github.com/DongHyunKIM-Hi/investing` → `ggeol`(웹)·`ggeol mcp`·`ggeol backup`·`ggeol restore`·`ggeol info` (`app/cli.py`). 파일 위치는 `app/paths.py` 하나가 정함 — 패키지 파일(템플릿·정적·지침·`app/migrations/`)은 `PKG_DIR`, 사용자 데이터(.env·DB·업로드·로그·백업)는 `HOME_DIR` = `GGEOL_HOME` → 리포 체크아웃이면 리포 폴더(라이브 운영은 그대로) → 아니면 `~/.ggeol`. 첫 실행 `.env` 생성(비번 묻거나 자동, 600, 덮어쓰지 않음). 백업·복원 로직은 `app/backup.py`(리포 `backup.sh`도 이걸 씀). **새 패키지 파일은 `app/` 안에**, 텍스트 파일 읽기·쓰기는 `encoding="utf-8"` 명시(윈도). CI `package` 잡이 3개 OS에서 설치→첫 실행을 돈다
+- Claude Code 상담(MCP): 설치본은 `claude mcp add ggeol -- ggeol mcp`, 리포 안에서는 `.mcp.json` 자동 인식, 밖에서는 `claude mcp add ggeol -- uv --directory <repo> run python -m app.mcp_server`
 - IONQ 데모 DB(`ggeol_demo`) 만들기: `scripts/demo_ionq.py` 상단 docstring 참고. `seed`는 DB 이름에 `demo`가 없으면 거부
 - 페르소나 데모 DB(`ggeol_demo_persona`, 15종목·2년 반·체결 400건·상담 350건): `scripts/demo_persona.py` docstring 참고. 다섯 가지 매매 습관을 실제 종가 위에 규칙으로 돌린 것이라 엔진·성적표·리포트를 표본 있는 상태로 볼 수 있음
 
@@ -21,7 +22,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 ```
 
 ## 구조
-- `app/db.py`·`app/schema.py` — 엔진(SQLite는 WAL·외래키·잠금 대기 30초·레거시 트랜잭션 제어 끄고 SQLAlchemy가 BEGIN — savepoint·DDL 원자성) / 스키마 준비. `scripts/backup.sh`·`restore.sh`는 `DATABASE_URL`로 SQLite(온라인 백업 API, `scripts/sqlite_copy.py`)와 Postgres(pg_dump)를 고름. `scripts/pg_to_sqlite.py`는 이전용 1회 도구
+- `app/db.py`·`app/schema.py` — 엔진(SQLite는 WAL·외래키·잠금 대기 30초·레거시 트랜잭션 제어 끄고 SQLAlchemy가 BEGIN — savepoint·DDL 원자성) / 스키마 준비. `scripts/backup.sh`·`restore.sh`는 `DATABASE_URL`로 SQLite(온라인 백업 API — 로직은 `app/backup.py`, `scripts/sqlite_copy.py`가 감쌈)와 Postgres(pg_dump)를 고름. `scripts/pg_to_sqlite.py`는 이전용 1회 도구
 - `app/models.py` — Decision(결정: 이유·감정·context·outcome·판정·`action_note`=판정 거스른 이유), ConsultMessage(상담 대화), Fill(체결), LotMatch(FIFO 매칭), PriceBar/PriceCoverage(시세 캐시), JobRun(재계산 마지막 실행 기록, `services/jobs.py`: 화면 버튼·cron 모두 기록, `/health`의 `recompute_stale`과 보유 현황 '마지막 재계산'에 씀)
 - `app/taxonomy.py` — 이유·감정 고정 어휘. **key는 유사도 매칭 기준이므로 바꾸지 말 것** (label만 수정 가능)
 - `app/services/importer/` — `csv_parser`(CSV·xlsx→ParsedFill, 위쪽 제목 줄 자동 건너뜀), `presets`(증권사별 매핑·헤더 추측), `fifo`, `pipeline`(DB 저장, 같은 날·종목·방향 체결을 Decision 하나로 묶음. 상담 결정과 연결: 같은 날 수동 체결 → 상담일 전후 3일/+1일 순)
@@ -75,7 +76,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [x] 매일 작업 launchd 전환(로컬 `data/ops/daily.sh`) · [ ] 시세 공급자 교체(대체 공급자 필요)
 - [x] 보유 현황·계획 점검 (`/positions`): 손절 이탈·목표 도달·기간 초과·계획 없음 알림
 - [ ] 9단계(사용성): [x] 홈 태깅 카드 · [x] 상담 다른 날 이어가기 · [x] 모바일 레이아웃 점검 · [x] 야수의 심장 최소 버전 + 리포트 비교 섹션 · [ ] 실제 API 키 프롬프트 검증(유료) · [ ] 분봉 공급자 검토(공급자 필요)
-- [ ] 10단계(로컬 배포판, `docs/adr/0001`~`0003`): [x] MCP 서버 · [x] SQLite 기본·운영 DB(+마이그레이션 경로) · [x] PWA 매니페스트 · [ ] 한 줄 설치 패키징 · [ ] 폰 접속 가이드
+- [ ] 10단계(로컬 배포판, `docs/adr/0001`~`0004`): [x] MCP 서버 · [x] SQLite 기본·운영 DB(+마이그레이션 경로) · [x] PWA 매니페스트 · [x] 한 줄 설치 패키징(`ggeol`) · [ ] 폰 접속 가이드
 - [x] 런칭 준비: 프롬프트 개정, Dockerfile·compose app 프로필·/health, 에러 화면, 로그인 실패 지연, 기본 비밀값 경고, 첫 사용 안내, README, 결정 CSV 내보내기, 백업 스크립트
 
 ## 알려진 한계

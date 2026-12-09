@@ -17,10 +17,11 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.config import ROOT_DIR, Settings
+from app.config import Settings
 from app.db import Base, make_engine
 from app.models import JobRun
-from app.schema import SQLITE_BASELINE, ensure_schema
+from app.paths import HOME_DIR
+from app.schema import MIGRATIONS_DIR, SQLITE_BASELINE, ensure_schema
 from app.services.jobs import RECOMPUTE, is_stale, last_run, record_run
 
 
@@ -61,9 +62,9 @@ def test_new_revision_is_applied_in_batch_mode(
 ):
     """모델이 바뀐 다음 날의 운영 DB: 기동만으로 새 리비전(컬럼 추가)이 적용된다."""
     ensure_schema(engine)
-    root = tmp_path / "repo"
-    shutil.copytree(ROOT_DIR / "migrations", root / "migrations")
-    (root / "migrations" / "versions" / "zz_test_add_column.py").write_text(
+    migrations = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS_DIR, migrations)
+    (migrations / "versions" / "zz_test_add_column.py").write_text(
         f'''
 import sqlalchemy as sa
 from alembic import op
@@ -85,7 +86,7 @@ def downgrade():
 ''',
         encoding="utf-8",
     )
-    monkeypatch.setattr("app.schema.ROOT_DIR", root)
+    monkeypatch.setattr("app.schema.MIGRATIONS_DIR", migrations)
     assert ensure_schema(engine) == "upgraded"
     assert revision(engine) == "zz_test"
     cols = {c["name"] for c in inspect(engine).get_columns("job_runs")}
@@ -134,7 +135,7 @@ def test_timestamps_come_back_utc_aware(engine: Engine):
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
-        ("sqlite:///data/ggeol.db", f"sqlite:///{ROOT_DIR}/data/ggeol.db"),
+        ("sqlite:///data/ggeol.db", f"sqlite:///{HOME_DIR}/data/ggeol.db"),
         ("sqlite:////abs/ggeol.db", "sqlite:////abs/ggeol.db"),
         ("sqlite:///:memory:", "sqlite:///:memory:"),
         ("postgresql+psycopg://u:p@h/db", "postgresql+psycopg://u:p@h/db"),

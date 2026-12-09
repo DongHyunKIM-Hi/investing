@@ -108,15 +108,39 @@ flowchart LR
 
 ## 시작하기
 
-Docker도 DB 서버도 필요 없습니다 — 데이터베이스는 파일 하나입니다.
+Docker도, DB 서버도, git도 필요 없습니다 — 데이터베이스는 파일 하나이고, 우리 서버에서 도는 것도 없습니다.
+
+**1. [uv](https://docs.astral.sh/uv/) 설치** (맞는 파이썬도 uv가 알아서 받습니다):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh                                    # macOS · 리눅스
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # 윈도
+```
+
+**2. 설치하고 실행** (uv가 PATH에 잡히도록 터미널을 새로 연 뒤):
+
+```bash
+uv tool install git+https://github.com/DongHyunKIM-Hi/investing
+ggeol            # 브라우저에 http://localhost:8000 이 열립니다
+```
+
+처음 실행하면 로그인 비밀번호를 묻고(엔터만 치면 자동 생성), 설정(`.env`)·데이터베이스·백업을 모두 `~/.ggeol`에
+둡니다. 위치는 `ggeol info`, 백업·복원은 `ggeol backup` / `ggeol restore 파일 --yes`. 업데이트는
+`uv tool upgrade ggeol`, `uv tool uninstall ggeol`은 프로그램만 지우고 데이터는 남깁니다. `ggeol`을 못 찾는다고
+나오면 `uv tool update-shell` 후 터미널을 새로 여세요. 결정 배경: [ADR-0004](docs/adr/0004-one-line-install.md).
+
+### 소스에서 실행 (개발)
 
 ```bash
 cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
 uv sync
-uv run fastapi dev app/main.py  # http://localhost:8000
+uv run fastapi dev app/main.py  # http://localhost:8000  (또는 uv run ggeol)
 ```
 
-데이터베이스(`data/ggeol.db`)는 첫 실행 때 자동으로 만들어지고, 새 버전이 스키마를 바꾸면 앱이 시작하면서 밀린 마이그레이션을 스스로 적용합니다 — 따로 기억할 마이그레이션 명령이 없습니다. 라이브 운영도 이 경로 그대로 돕니다 ([ADR-0003](docs/adr/0003-sqlite-default.md)).
+리포에서 실행하면 데이터는 `~/.ggeol` 대신 리포 폴더(`.env`, `data/ggeol.db`)에 둡니다. 다른 폴더를 쓰려면
+`GGEOL_HOME`. 어느 쪽이든 데이터베이스는 첫 실행 때 자동으로 만들어지고, 새 버전이 스키마를 바꾸면 앱이 시작하면서
+밀린 마이그레이션을 스스로 적용합니다 — 따로 기억할 마이그레이션 명령이 없습니다. 라이브 운영도 이 경로 그대로
+돕니다 ([ADR-0003](docs/adr/0003-sqlite-default.md)).
 
 ### 선택: PostgreSQL
 
@@ -127,7 +151,7 @@ uv run python -m app.schema               # = alembic upgrade head
 uv run fastapi dev app/main.py
 ```
 
-`.env`에 `ANTHROPIC_API_KEY`가 있으면 Claude와 대화로 상담하고, 없으면 폼 + 키워드 추천으로 동작합니다.
+`.env`(설치본은 `~/.ggeol/.env`)에 `ANTHROPIC_API_KEY`가 있으면 Claude와 대화로 상담하고, 없으면 폼 + 키워드 추천으로 동작합니다 — 아래 Claude Code 상담도 키 없이 됩니다.
 
 표본 있는 화면을 바로 보려면 합성 페르소나 데모를 시드하세요 (`scripts/demo_persona.py` 상단 설명, 15종목·2년 반·체결 400건·상담 350건).
 
@@ -139,11 +163,14 @@ uv run fastapi dev app/main.py
 ## Claude Code에서 상담하기 (MCP — 서버·API 키 불필요)
 
 상담 대화를 **본인 Claude Code 구독**으로 돌리는 로컬 배포판 경로입니다 (결정 배경: [ADR-0001](docs/adr/0001-local-first-distribution.md)).
-이 리포 디렉터리에서 Claude Code를 열면 `.mcp.json`이 자동 인식되고, 다른 곳에서 쓰려면:
+설치본이면 한 번만 등록하세요 (Claude Code가 PATH에서 `ggeol`을 못 찾으면 `ggeol info`가 전체 경로가 든 같은 줄을 보여 줍니다):
 
 ```bash
-claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server
+claude mcp add ggeol -- ggeol mcp
 ```
+
+소스에서 쓰는 경우 리포 디렉터리에서 Claude Code를 열면 `.mcp.json`이 자동 인식되고, 다른 곳에서는
+`claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server`.
 
 "TSLA 사고 싶어"라고 말하면 Claude가 `consult_start`로 상담을 열어 이유·계획을 묻고,
 `consult_record`로 기록하는 순간 판정이 돌아옵니다. 실행/보류(`consult_action`)·체결(`record_fill`)·

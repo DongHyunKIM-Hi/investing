@@ -9,6 +9,7 @@
 | [0001](0001-local-first-distribution.md) | 2026-12-08 | 호스팅 대신 로컬 배포판 (BYO-Claude) | 채택 |
 | [0002](0002-sqlite-mode.md) | 2026-12-08 | SQLite 모드 — 비개발자도 설치 없이 | 채택 → 일부 대체(0003) |
 | [0003](0003-sqlite-default.md) | 2026-12-09 | SQLite를 기본·운영 DB로, Postgres는 선택 | 채택 |
+| [0004](0004-one-line-install.md) | 2026-12-09 | 한 줄 설치 — `ggeol` 명령과 데이터 홈 | 채택 |
 
 그 외 결정 기록이 사는 곳: 엔진 기각 실험·전환 기준 사전 등록은 [`docs/EVALUATION.md`](../EVALUATION.md),
 기능 단위 채택·기각은 [`ROADMAP.md`](../../ROADMAP.md), 보안 생략 판단은 README '위협 모델' 단락.

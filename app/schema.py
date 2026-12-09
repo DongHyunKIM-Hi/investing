@@ -20,20 +20,25 @@ from sqlalchemy import Connection, inspect
 from sqlalchemy.engine import Engine
 
 import app.models  # noqa: F401  — create_all이 전체 테이블을 알도록
-from app.config import ROOT_DIR
 from app.db import Base
 from app.db import engine as default_engine
+from app.paths import PKG_DIR
 
 # ADR-0002(2026-12-08) SQLite 설치본은 create_all로 만들어졌고 alembic 기록이 없다.
 # 그때 모델이 이 리비전과 같았으므로 여기로 도장을 찍은 뒤 이후 리비전을 적용한다.
 SQLITE_BASELINE = "1d2b297007b0"
 
 
-def alembic_config(conn: Connection) -> Config:
-    # alembic.ini를 읽지 않는다 — 읽으면 env.py의 fileConfig가 앱 로깅 설정을 덮어쓴다
+MIGRATIONS_DIR = PKG_DIR / "migrations"  # 패키지 안 — 설치본에도 같이 들어간다
+
+
+def alembic_config(conn: Connection | None = None) -> Config:
+    # alembic.ini를 읽지 않는다 — 읽으면 env.py의 fileConfig가 앱 로깅 설정을 덮어쓰고,
+    # 설치본엔 ini가 없다
     cfg = Config()
-    cfg.set_main_option("script_location", str(ROOT_DIR / "migrations"))
-    cfg.attributes["connection"] = conn
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    if conn is not None:
+        cfg.attributes["connection"] = conn
     return cfg
 
 
@@ -64,7 +69,7 @@ def main() -> None:
     """DB 준비 한 줄 (컨테이너 시작·복원 뒤). SQLite는 ensure_schema, Postgres는 alembic."""
     did = ensure_schema()
     if did == "skipped":
-        command.upgrade(Config(str(ROOT_DIR / "alembic.ini")), "head")
+        command.upgrade(alembic_config(), "head")
         did = "alembic upgrade head"
     print(f"스키마: {did}")
 

@@ -19,6 +19,21 @@ dependencies = [
     "yfinance>=1.7.0",
 ]
 
+[project.scripts]
+ggeol = "app.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+# 템플릿·정적 파일·상담 지침·마이그레이션이 모두 app/ 안에 있어 패키지 하나로 들어간다 (ADR-0004)
+packages = ["app"]
+
+[tool.hatch.build.targets.sdist]
+# 소스 배포본에는 앱·테스트·문서만 — 로컬 폴더(.claude/·data/ 등)가 섞이지 않게 목록으로 고정
+include = ["/app", "/tests", "/README.md", "/README.ko.md", "/LICENSE", "/alembic.ini"]
+
 [dependency-groups]
 dev = [
     "pandas-stubs>=3.0.5.260914",
@@ -30,12 +45,14 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["app/migrations"]  # alembic이 자동 생성한 리비전
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pyright]
 include = ["app", "tests"]
+exclude = ["app/migrations"]
 venvPath = "."
 venv = ".venv"
 
