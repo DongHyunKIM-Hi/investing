@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from app import backup as bk
-from app.cli import build_parser, ensure_setup, main
+from app.cli import _interactive, build_parser, ensure_setup, main
 from app.config import Settings
 from app.paths import PKG_DIR, REPO_DIR, data_home, is_checkout
 
@@ -82,6 +82,28 @@ def test_first_run_gives_up_asking_and_generates(tmp_path: Path):
     err = io.StringIO()
     ensure_setup(tmp_path, ask=lambda _: "x", err=err)
     assert len(_settings_from(tmp_path / ".env").app_password) >= 8
+
+
+class _Stream(io.StringIO):
+    def __init__(self, tty: bool):
+        super().__init__()
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+@pytest.mark.parametrize(
+    ("stdin_tty", "stderr_tty", "expected"),
+    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+)
+def test_asks_only_when_both_ends_are_terminals(
+    monkeypatch: pytest.MonkeyPatch, stdin_tty: bool, stderr_tty: bool, expected: bool
+):
+    """윈도 NUL처럼 stdin만 '터미널'이고 출력이 파일이면 묻지 않는다 (getpass 무한 대기 방지)."""
+    monkeypatch.setattr("sys.stdin", _Stream(stdin_tty))
+    monkeypatch.setattr("sys.stderr", _Stream(stderr_tty))
+    assert _interactive() is expected
 
 
 def test_existing_env_is_never_overwritten(tmp_path: Path):

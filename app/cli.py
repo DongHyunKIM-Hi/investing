@@ -80,6 +80,15 @@ def _ask(prompt: str) -> str:
     return getpass.getpass(prompt)
 
 
+def _interactive() -> bool:
+    """비밀번호를 물어도 되나 — 입력과 안내(표준 에러)가 모두 터미널일 때만.
+
+    윈도는 NUL 장치도 isatty()가 True라, stdin만 보면 백그라운드·CI 실행에서 getpass가 없는 콘솔을
+    영원히 기다린다 (2026-12-09 CI windows에서 실제로 멈춤). 물을 수 없으면 자동 생성해 알려 준다.
+    """
+    return sys.stdin.isatty() and sys.stderr.isatty()
+
+
 def _port_free(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
@@ -105,7 +114,7 @@ def _open_when_ready(url: str, timeout: float = 30.0) -> None:
 
 def serve(host: str, port: int, open_browser: bool) -> int:
     err = sys.stderr
-    ensure_setup(HOME_DIR, ask=_ask if sys.stdin.isatty() else None, err=err)
+    ensure_setup(HOME_DIR, ask=_ask if _interactive() else None, err=err)
     url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}"
     if not _port_free(host, port):
         print(

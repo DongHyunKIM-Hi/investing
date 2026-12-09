@@ -65,7 +65,8 @@ jobs:
       - name: 첫 실행 → /health·로그인 화면 → 백업
         run: |
           ggeol info
-          ggeol --no-browser --port 8765 > serve.log 2>&1 &
+          # stdin을 비워 백그라운드·비대화 실행을 흉내 — 윈도에선 NUL도 isatty()=True라 예전엔 여기서 멈췄다
+          ggeol --no-browser --port 8765 < /dev/null > serve.log 2>&1 &
           for i in $(seq 1 120); do curl -sf localhost:8765/health && break; sleep 1; done
           curl -sf localhost:8765/health
           test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8765/login)" = 200
