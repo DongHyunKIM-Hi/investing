@@ -66,8 +66,15 @@
       현황·성적표·재계산 7개 도구 + `.mcp.json` 동봉. 대화 원본은 Claude Code에 남고 DB엔 구조화
       기록만 (트레이드오프는 ADR에). 야수의 심장 계획 강제 동일 적용
 - [ ] 한 줄 설치 패키징 (uvx/pipx 진입점 + 첫 실행 안내)
-- [ ] SQLite 모드 검토 (JSONB·postgresql 전용 upsert 제거 공수 평가 후 별도 ADR로 결정)
-- [ ] 폰 접속 가이드(Tailscale 등) + PWA 매니페스트
+- [x] SQLite 모드 (2026-12-08, `docs/adr/0002`): `DATABASE_URL=sqlite:///data/ggeol.db` 한 줄로 Docker·DB 설치 없이
+      실행, 첫 실행에 스키마 자동 생성. 방언 민감 3곳 이식(JSON variant·upsert 분기·`as_string`), 금액은 TEXT 저장.
+      기본값은 Postgres 유지(라이브 운영 DB). 한계: SQLite 설치본은 스키마 마이그레이션 없음, pgvector 제외
+- [x] PWA 매니페스트 (2026-12-08): 폰 홈 화면에 앱으로 설치, 서비스 워커 없음
+- [x] SQLite를 기본·운영 DB로 (2026-12-09, `docs/adr/0003`): 라이브 DB를 Postgres에서 이전(7개 테이블 행 단위 일치·
+      화면 10개 HTML 동일 확인), SQLite에도 alembic 마이그레이션 경로(`app/schema.py`: 빈 DB는 생성+도장, 이후 자동 적용),
+      SQLite 백업·복원(온라인 백업 API), 테스트 기본 SQLite + CI Postgres 병행. 전환 중 잠복 버그 3개 수리(시각 naive,
+      MCP 단독 설치본 테이블 없음, 같은 분 백업·복원 시 원본 덮어씀). Docker는 선택(`--profile postgres`)
+- [ ] 폰 접속 가이드(Tailscale 등)
 - AWS 배포(구 4단계 계획)는 "원할 때 켜는 옵션"으로 강등 — B2B 전환 시 새 ADR로 재결정
 
 ## 하지 않을 것

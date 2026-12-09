@@ -21,6 +21,7 @@ from sqlalchemy import func, select  # noqa: E402
 
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision, Fill  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.engine.backtest import backtest, score  # noqa: E402
 from app.services.engine.case import case_from_decision  # noqa: E402
 from app.services.scorecard import Scorecard, build_scorecard, judged_from_decision  # noqa: E402
@@ -49,6 +50,7 @@ def _card_cells(card: Scorecard) -> tuple[str, str, str]:
 
 
 def main(args: list[str]) -> int:
+    ensure_schema()  # 코드가 먼저 바뀐 날 cron이 돌아도 밀린 마이그레이션부터 적용
     with SessionLocal() as db:
         decisions = db.scalars(select(Decision)).all()
         fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0

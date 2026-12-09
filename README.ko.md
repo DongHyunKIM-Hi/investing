@@ -11,7 +11,7 @@
 종목 전망도, 종목 추천도 하지 않습니다. 답하는 질문은 단 하나 — **"너 예전에 이런 상황에서 어떻게 됐는지"**.
 미국 주식만 다루며, 개인 기록 기반 참고 도구일 뿐 투자 자문이 아닙니다.
 
-FastAPI · PostgreSQL · Jinja2 + HTMX (직접 쓴 JS 0줄) · Claude API(선택) — Python 약 5,100줄, 1인 설계·구현·운영.
+FastAPI · SQLite(PostgreSQL 선택) · Jinja2 + HTMX (직접 쓴 JS 0줄) · Claude API(선택) — Python 약 5,100줄, 1인 설계·구현·운영.
 
 <p align="center"><img src="docs/screenshots/verdict.png" width="760" alt="매수 판정 화면 — 유사 전적 승률·패턴·계획·비슷했던 과거 매수"></p>
 
@@ -96,36 +96,35 @@ flowchart LR
 flowchart LR
     B[브라우저<br>서버 렌더링 + HTMX] --> R[FastAPI 라우터]
     R --> S[서비스 계층 — 순수 함수<br>FIFO·지표·유사도·판정·성적표·리포트]
-    S --> DB[(PostgreSQL<br>결정·체결·대화·시세 캐시)]
+    S --> DB[(SQLite 파일 — PostgreSQL 선택<br>결정·체결·대화·시세 캐시)]
     R -. 선택 .-> C[Claude API<br>대화 상담 → 구조화 기록]
     Y[yfinance] -- 일일 시세 --> S
     CRON[cron<br>recompute·backup·review] --> S
 ```
 
-- 계산 로직은 DB 없는 **순수 함수**로 분리해 단위 테스트 (현재 160+개, CI에서 ruff·pyright·pytest·shellcheck + 전용 Postgres로 HTTP 테스트)
+- 계산 로직은 DB 없는 **순수 함수**로 분리해 단위 테스트 (현재 220+개, CI에서 ruff·pyright·shellcheck + 전체 pytest를 SQLite·PostgreSQL 양쪽으로 두 번)
 - 상담 대화는 Claude API content 블록을 **append-only 원본 저장** (thinking 블록 수정 금지), 구조화 출력은 strict 스키마 → Pydantic 재검증 → 오류 재시도 → 폼 폴백의 4단 방어
 - API 키가 없으면 폼 입력 + 키워드 태그 추천으로 동작 (LLM 없이 전 기능 사용 가능)
 
 ## 시작하기
 
-### 쉬운 길 — Docker도 DB 설치도 없이 (SQLite 모드)
+Docker도 DB 서버도 필요 없습니다 — 데이터베이스는 파일 하나입니다.
 
 ```bash
 cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
 uv sync
-DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # http://localhost:8000
+uv run fastapi dev app/main.py  # http://localhost:8000
 ```
 
-데이터베이스는 파일 하나(`data/ggeol.db`)이고 첫 실행 때 자동으로 만들어집니다 — 설치·마이그레이션 단계가 없습니다. 비개발자 설치 경로용입니다 ([ADR-0002](docs/adr/0002-sqlite-mode.md)); 단, SQLite 설치본은 모델이 바뀔 때의 스키마 마이그레이션 경로가 아직 없습니다.
+데이터베이스(`data/ggeol.db`)는 첫 실행 때 자동으로 만들어지고, 새 버전이 스키마를 바꾸면 앱이 시작하면서 밀린 마이그레이션을 스스로 적용합니다 — 따로 기억할 마이그레이션 명령이 없습니다. 라이브 운영도 이 경로 그대로 돕니다 ([ADR-0003](docs/adr/0003-sqlite-default.md)).
 
-### PostgreSQL로 (개발·라이브 운영 기본)
+### 선택: PostgreSQL
 
 ```bash
-cp .env.example .env            # APP_PASSWORD, SESSION_SECRET 반드시 채우기
-docker compose up -d            # PostgreSQL 16
-uv sync
-uv run alembic upgrade head
-uv run fastapi dev app/main.py  # http://localhost:8000
+docker compose --profile postgres up -d   # PostgreSQL 16 (localhost:5432)
+# .env: DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol
+uv run python -m app.schema               # = alembic upgrade head
+uv run fastapi dev app/main.py
 ```
 
 `.env`에 `ANTHROPIC_API_KEY`가 있으면 Claude와 대화로 상담하고, 없으면 폼 + 키워드 추천으로 동작합니다.
@@ -174,7 +173,7 @@ PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron 기본 PATH엔 dock
 ## 컨테이너로 배포
 
 ```bash
-docker compose --profile app up -d --build      # db + app (http://localhost:8000, /health)
+docker compose --profile app up -d --build      # 앱 + appdata 볼륨의 SQLite (http://localhost:8000, /health)
 curl -s localhost:8000/health                   # DB 연결, 마지막 재계산 시각, 사흘 넘게 안 돌았으면 recompute_stale=true
 ```
 

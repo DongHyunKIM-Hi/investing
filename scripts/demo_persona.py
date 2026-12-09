@@ -19,9 +19,9 @@ IONQ 데모(demo_ionq.py)는 한 종목·두 규칙이라 엔진을 조정할 �
 지금 한꺼번에 돌려도 된다.
 
 사용법 (DB 이름에 demo가 들어가야 함):
-  docker compose exec db createdb -U ggeol ggeol_demo_persona
-  export DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_demo_persona
-  uv run alembic upgrade head
+  export DATABASE_URL=sqlite:///data/ggeol_demo_persona.db   # 파일·테이블은 seed가 만든다
+  # Postgres면: createdb ggeol_demo_persona
+  #   → DATABASE_URL=postgresql+psycopg://.../ggeol_demo_persona → uv run alembic upgrade head
   uv run python scripts/demo_persona.py seed
 """
 
@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT))
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.consult import judge  # noqa: E402
 from app.services.importer.csv_parser import ParsedFill  # noqa: E402
 from app.services.importer.pipeline import import_fills  # noqa: E402
@@ -316,9 +317,11 @@ def _parsed(trades: list[Trade]) -> list[ParsedFill]:
 
 
 def seed() -> None:
-    db_name = make_url(settings.database_url).database or ""
+    # SQLite는 파일 이름, Postgres는 DB 이름으로 본다 (경로 중간의 demo에 속지 않게)
+    db_name = Path(make_url(settings.database_url).database or "").name
     if "demo" not in db_name:
         sys.exit(f"데모 DB가 아닙니다 ({db_name}). DATABASE_URL을 ..._demo로 지정하세요.")
+    ensure_schema()  # SQLite면 데모 파일과 테이블을 만든다
     rng = random.Random(SEED)
     data = _load()
     trades, skipped = simulate(data, rng)

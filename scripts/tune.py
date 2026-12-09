@@ -40,6 +40,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision, Fill, LotMatch, PriceBar  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.engine.backtest import (  # noqa: E402
     backtest,
     bootstrap_ci,
@@ -256,6 +257,7 @@ def _cell(s) -> str:
 
 
 def main(side: str, mode: str) -> None:
+    ensure_schema()  # 코드가 먼저 바뀐 날 cron이 돌아도 밀린 마이그레이션부터 적용
     with SessionLocal() as db:
         decisions = db.scalars(
             select(Decision).where(Decision.side == side).options(selectinload(Decision.fills))

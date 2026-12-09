@@ -9,6 +9,8 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+
+import app.models  # noqa: F401  — 사용자 정의 타입(app.models.MoneyType 등) 참조용
 ${imports if imports else ""}
 
 # revision identifiers, used by Alembic.

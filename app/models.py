@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -43,6 +43,28 @@ class MoneyType(TypeDecorator[Decimal]):
 Money = MoneyType()
 
 
+class UTCDateTime(TypeDecorator[datetime]):
+    """시각(시간대 포함). Postgres는 timestamptz, SQLite는 UTC로 바꿔 저장하고 읽을 때 UTC를 붙인다.
+
+    SQLite는 시간대를 버리고 저장하므로 그대로 두면 읽은 값이 naive가 되어
+    datetime.now(UTC)와 빼는 순간 TypeError가 난다 (재계산 신선도·/health).
+    server_default의 CURRENT_TIMESTAMP도 UTC라 같은 규칙으로 읽힌다.
+    """
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect: Dialect):
+        if dialect.name == "sqlite" and value is not None and value.tzinfo is not None:
+            return value.astimezone(UTC).replace(tzinfo=None)
+        return value
+
+    def process_result_value(self, value, dialect: Dialect):
+        if dialect.name == "sqlite" and value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
+
+
 class Decision(Base):
     """매매 결정 1건: 왜(이유·감정) + 계획 + 당시 상황(context) + 결과(outcome)."""
 
@@ -61,7 +83,7 @@ class Decision(Base):
     target_price: Mapped[Decimal | None] = mapped_column(Money)
     stop_price: Mapped[Decimal | None] = mapped_column(Money)
     horizon_days: Mapped[int | None]
-    tagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tagged_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     context: Mapped[dict[str, Any] | None] = mapped_column(JSONCol)  # 결정 시점 시장 지표
     outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONCol)  # 결과 지표
@@ -78,7 +100,7 @@ class Decision(Base):
     # 판정과 다르게(비추천인데 삼, 추천인데 안 삼) 결정했을 때 남긴 한 줄 이유
     action_note: Mapped[str | None] = mapped_column(Text)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
 
     fills: Mapped[list["Fill"]] = relationship(back_populates="decision")
     messages: Mapped[list["ConsultMessage"]] = relationship(
@@ -97,7 +119,7 @@ class ConsultMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16))  # user | assistant
     content: Mapped[list[dict[str, Any]]] = mapped_column(JSONCol)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
 
     decision: Mapped[Decision] = relationship(back_populates="messages")
 
@@ -119,7 +141,7 @@ class Fill(Base):
     quantity: Mapped[Decimal] = mapped_column(Money)
     fee: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
     dedup_key: Mapped[str] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
 
     decision: Mapped[Decision | None] = relationship(back_populates="fills")
 
@@ -170,6 +192,6 @@ class JobRun(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(32), index=True)  # recompute | ...
-    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ran_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
     ok: Mapped[bool] = mapped_column(default=True)
     message: Mapped[str | None] = mapped_column(Text)  # 경고 요약

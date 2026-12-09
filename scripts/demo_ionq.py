@@ -8,9 +8,9 @@
 
 사용법:
   uv run python scripts/demo_ionq.py make-csv          # samples/sample_ionq_kr.csv 생성
-  docker compose exec db createdb -U ggeol ggeol_demo
-  export DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_demo
-  uv run alembic upgrade head
+  export DATABASE_URL=sqlite:///data/ggeol_demo.db   # 파일·테이블은 seed가 만든다
+  # Postgres면: createdb ggeol_demo → DATABASE_URL=postgresql+psycopg://.../ggeol_demo
+  #             → uv run alembic upgrade head
   uv run python scripts/demo_ionq.py seed              # 샘플 CSV 2개 가져오기 + IONQ 이유 태깅
 """
 
@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT))
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.importer.csv_parser import parse_fills, read_csv  # noqa: E402
 from app.services.importer.pipeline import import_fills  # noqa: E402
 from app.services.importer.presets import guess_mapping  # noqa: E402
@@ -93,9 +94,11 @@ def _demo_tags(ctx: dict) -> tuple[list[str], str, str] | None:
 
 
 def seed() -> None:
-    db_name = make_url(settings.database_url).database or ""
+    # SQLite는 파일 이름, Postgres는 DB 이름으로 본다 (경로 중간의 demo에 속지 않게)
+    db_name = Path(make_url(settings.database_url).database or "").name
     if "demo" not in db_name:
         sys.exit(f"데모 DB가 아닙니다 ({db_name}). DATABASE_URL을 ..._demo로 지정하세요.")
+    ensure_schema()  # SQLite면 데모 파일과 테이블을 만든다
 
     with SessionLocal() as db:
         tickers: set[str] = set()
