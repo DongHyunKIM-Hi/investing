@@ -16,6 +16,8 @@ from collections.abc import Iterator
 # app 모듈을 import하기 전에 — 전역 엔진이 .env의 운영 DB 대신 임시 파일을 보게 한다
 _TMP = tempfile.mkdtemp(prefix="ggeol-test-")
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP}/app.db"
+# 데이터 홈도 임시 폴더로 — 리포의 .env(LOG_FILE 등)를 읽지 않아 운영 로그·업로드 폴더에 쓰지 않는다
+os.environ["GGEOL_HOME"] = f"{_TMP}/home"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

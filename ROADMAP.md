@@ -73,7 +73,9 @@
 - [x] Claude Code용 MCP 서버 (2026-12-08, `app/mcp_server.py`): 상담 시작→기록·판정→실행/보류→체결→
       현황·성적표·재계산 7개 도구 + `.mcp.json` 동봉. 대화 원본은 Claude Code에 남고 DB엔 구조화
       기록만 (트레이드오프는 ADR에). 야수의 심장 계획 강제 동일 적용
-- [ ] 한 줄 설치 패키징 (uvx/pipx 진입점 + 첫 실행 안내)
+- [x] 한 줄 설치 패키징 (2026-12-09, [ADR-0004](docs/adr/0004-one-line-install.md)): `uv tool install git+…` → `ggeol`.
+      첫 실행이 `~/.ggeol`에 설정(비번)·DB를 만들고 브라우저를 엶, `ggeol mcp`·`backup`·`restore`·`info`.
+      패키지 파일/사용자 데이터 분리(`app/paths.py`), CI가 3개 OS에서 설치→첫 실행 검증. PyPI 배포는 수요 확인 뒤
 - [x] SQLite 모드 (2026-12-08, `docs/adr/0002`): `DATABASE_URL=sqlite:///data/ggeol.db` 한 줄로 Docker·DB 설치 없이
       실행, 첫 실행에 스키마 자동 생성. 방언 민감 3곳 이식(JSON variant·upsert 분기·`as_string`), 금액은 TEXT 저장.
       기본값은 Postgres 유지(라이브 운영 DB). 한계: SQLite 설치본은 스키마 마이그레이션 없음, pgvector 제외

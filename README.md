@@ -107,15 +107,40 @@ flowchart LR
 
 ## Getting started
 
-No Docker, no database server — the database is a single file.
+No Docker, no database server, no git — the database is a single file, and nothing runs on our servers.
+
+**1. Install [uv](https://docs.astral.sh/uv/)** (it also fetches the right Python for you):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh                                    # macOS · Linux
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"   # Windows
+```
+
+**2. Install and run** (open a new terminal first so `uv` is on your PATH):
+
+```bash
+uv tool install git+https://github.com/DongHyunKIM-Hi/investing
+ggeol            # http://localhost:8000 opens in your browser
+```
+
+The first run asks you to pick a login password (press Enter to have one generated) and keeps everything in
+`~/.ggeol` — settings (`.env`), the database, and backups. `ggeol info` shows where; `ggeol backup` /
+`ggeol restore FILE --yes` back it up and restore it. Update with `uv tool upgrade ggeol`; `uv tool uninstall ggeol`
+removes the program but leaves your data. If `ggeol` is not found, run `uv tool update-shell` and open a new
+terminal. Decision record: [ADR-0004](docs/adr/0004-one-line-install.md).
+
+### From source (development)
 
 ```bash
 cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
 uv sync
-uv run fastapi dev app/main.py  # http://localhost:8000
+uv run fastapi dev app/main.py  # http://localhost:8000  (or: uv run ggeol)
 ```
 
-The database (`data/ggeol.db`) is created automatically on first run, and when a new version changes the schema, the app applies the pending migrations itself on startup — there is no migrate step to remember. The live deployment runs on this same path ([ADR-0003](docs/adr/0003-sqlite-default.md)).
+Run from a checkout, the app keeps its data in the repo folder (`.env`, `data/ggeol.db`) instead of `~/.ggeol`;
+set `GGEOL_HOME` to choose another folder. Either way the database is created automatically on first run, and when
+a new version changes the schema, the app applies the pending migrations itself on startup — there is no migrate step
+to remember. The live deployment runs on this same path ([ADR-0003](docs/adr/0003-sqlite-default.md)).
 
 ### Optional: PostgreSQL
 
@@ -126,7 +151,7 @@ uv run python -m app.schema               # = alembic upgrade head
 uv run fastapi dev app/main.py
 ```
 
-With `ANTHROPIC_API_KEY` in `.env` you consult through a Claude conversation; without it, the app uses forms + keyword suggestions.
+With `ANTHROPIC_API_KEY` in `.env` (`~/.ggeol/.env` for the installed copy) you consult through a Claude conversation; without it, the app uses forms + keyword suggestions — or consult from Claude Code below.
 
 To see the screens with real sample sizes right away, seed the synthetic persona demo (see the docstring at the top of `scripts/demo_persona.py` — 15 tickers, 2.5 years, 400 fills, 350 consults).
 
@@ -138,11 +163,15 @@ To see the screens with real sample sizes right away, seed the synthetic persona
 ## Consult from Claude Code (MCP — no server, no API key)
 
 The local-first path: the consult conversation runs on **your own Claude Code subscription** (decision record: [ADR-0001](docs/adr/0001-local-first-distribution.md)).
-Open Claude Code inside this repo and `.mcp.json` is picked up automatically; from anywhere else:
+With the installed copy, register it once (`ggeol info` prints this line with the full path, in case Claude Code
+can't find `ggeol` on its PATH):
 
 ```bash
-claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server
+claude mcp add ggeol -- ggeol mcp
 ```
+
+From a source checkout, opening Claude Code inside the repo picks up `.mcp.json` automatically; from elsewhere:
+`claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_server`.
 
 Say "I want to buy TSLA" and Claude opens a consult via `consult_start`, asks for your reasons and plan,
 and the moment it calls `consult_record` the verdict comes back. Act/hold (`consult_action`), fills

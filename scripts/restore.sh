@@ -20,7 +20,12 @@ fi
 src="$(mktemp "${TMPDIR:-/tmp}/ggeol-restore.XXXXXX")"
 trap 'rm -f "$src"' EXIT
 gunzip -c "$dump" > "$src"
-sh scripts/backup.sh >/dev/null && echo "복원 전 현재 상태를 data/backups/ 에 백업했어요."
+# `a && b`의 a가 실패해도 set -e는 멈추지 않는다 — 안전 백업 없이 덮어쓰지 않게 명시적으로 멈춘다
+if ! sh scripts/backup.sh >/dev/null; then
+  echo "복원 전 안전 백업에 실패해 멈췄어요 (지금 DB는 그대로). 위 오류를 확인하세요." >&2
+  exit 1
+fi
+echo "복원 전 현재 상태를 data/backups/ 에 백업했어요."
 case "$dump" in
   *.db.gz)
     uv run python scripts/sqlite_copy.py restore "$src"

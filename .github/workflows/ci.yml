@@ -39,3 +39,39 @@ jobs:
         run: uv run pytest -q
         env:
           TEST_DATABASE_URL: postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_test
+
+  # 설치본(ADR-0004): 휠을 만들어 깨끗한 환경에 `uv tool install` → 첫 실행·웹·백업이 되는지.
+  # 사용자 컴퓨터 대신 세 OS에서. HOME(윈도는 USERPROFILE)을 임시 폴더로 바꿔 ~/.ggeol이 처음부터 생기게 한다.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build
+      - name: 깨끗한 환경에 설치
+        run: |
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "USERPROFILE=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/home"
+          uv tool install --python 3.12 dist/*.whl
+          echo "$(uv tool dir --bin)" >> "$GITHUB_PATH"
+      - name: 첫 실행 → /health·로그인 화면 → 백업
+        run: |
+          ggeol info
+          # stdin을 비워 백그라운드·비대화 실행을 흉내 — 윈도에선 NUL도 isatty()=True라 예전엔 여기서 멈췄다
+          ggeol --no-browser --port 8765 < /dev/null > serve.log 2>&1 &
+          for i in $(seq 1 120); do curl -sf localhost:8765/health && break; sleep 1; done
+          curl -sf localhost:8765/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8765/login)" = 200
+          grep -q "로그인 비밀번호" serve.log
+          ggeol backup
+          ls "$HOME/.ggeol/data/backups/"
+      - if: failure()
+        run: cat serve.log || true

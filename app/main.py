@@ -8,9 +8,10 @@ from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.config import ROOT_DIR, settings
+from app.config import settings
 from app.db import SessionLocal, engine
 from app.logging_setup import configure_logging
+from app.paths import PKG_DIR
 from app.routers import api, auth, consult, positions, report, trades
 from app.schema import ensure_schema
 from app.services.jobs import RECOMPUTE, is_stale, last_run
@@ -66,7 +67,7 @@ app.add_middleware(
     same_site="lax",
     max_age=14 * 24 * 3600,  # 2주. 1인용이라 길게 두되 무기한은 피한다
 )
-app.mount("/static", StaticFiles(directory=ROOT_DIR / "app" / "static"), name="static")
+app.mount("/static", StaticFiles(directory=PKG_DIR / "static"), name="static")
 app.include_router(auth.router)
 app.include_router(trades.router)
 app.include_router(consult.router)

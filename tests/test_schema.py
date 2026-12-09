@@ -6,8 +6,11 @@
 """
 
 import shutil
+import sqlite3
+import threading
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -17,10 +20,11 @@ from sqlalchemy import func, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from app.config import ROOT_DIR, Settings
+from app.config import Settings
 from app.db import Base, make_engine
-from app.models import JobRun
-from app.schema import SQLITE_BASELINE, ensure_schema
+from app.models import ConsultMessage, Decision, Fill, JobRun, LotMatch
+from app.paths import HOME_DIR
+from app.schema import MIGRATIONS_DIR, SQLITE_BASELINE, ensure_schema
 from app.services.jobs import RECOMPUTE, is_stale, last_run, record_run
 
 
@@ -56,14 +60,11 @@ def test_created_schema_matches_models(engine: Engine):
     assert diff == []
 
 
-def test_new_revision_is_applied_in_batch_mode(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """모델이 바뀐 다음 날의 운영 DB: 기동만으로 새 리비전(컬럼 추가)이 적용된다."""
-    ensure_schema(engine)
-    root = tmp_path / "repo"
-    shutil.copytree(ROOT_DIR / "migrations", root / "migrations")
-    (root / "migrations" / "versions" / "zz_test_add_column.py").write_text(
+def _add_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, upgrade_body: str) -> None:
+    """복사한 마이그레이션 폴더에 리비전 zz_test를 얹고 ensure_schema가 그 폴더를 보게 한다."""
+    migrations = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS_DIR, migrations)
+    (migrations / "versions" / "zz_test.py").write_text(
         f'''
 import sqlalchemy as sa
 from alembic import op
@@ -75,21 +76,126 @@ depends_on = None
 
 
 def upgrade():
-    with op.batch_alter_table("job_runs") as batch:
-        batch.add_column(sa.Column("note", sa.Text(), nullable=True))
+{upgrade_body}
 
 
 def downgrade():
-    with op.batch_alter_table("job_runs") as batch:
-        batch.drop_column("note")
+    pass
 ''',
         encoding="utf-8",
     )
-    monkeypatch.setattr("app.schema.ROOT_DIR", root)
+    monkeypatch.setattr("app.schema.MIGRATIONS_DIR", migrations)
+
+
+def test_new_revision_is_applied_on_startup(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """모델이 바뀐 다음 날의 운영 DB: 기동만으로 새 리비전(컬럼 추가)이 적용된다."""
+    ensure_schema(engine)
+    _add_revision(
+        tmp_path,
+        monkeypatch,
+        """    with op.batch_alter_table("job_runs") as batch:
+        batch.add_column(sa.Column("note", sa.Text(), nullable=True))""",
+    )
     assert ensure_schema(engine) == "upgraded"
     assert revision(engine) == "zz_test"
     cols = {c["name"] for c in inspect(engine).get_columns("job_runs")}
     assert "note" in cols
+
+
+def test_table_rebuild_keeps_child_rows(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """SQLite batch 모드는 컬럼 변경을 '새 테이블 → 복사 → 옛 테이블 DROP'으로 한다.
+
+    외래 키가 켜진 채 DROP하면 ON DELETE가 돌아 자식 행(상담 대화 CASCADE, 체결 SET NULL,
+    FIFO 매칭 CASCADE)이 조용히 사라진다. 트랜잭션 안에서는 PRAGMA foreign_keys를 못 바꾸므로
+    ensure_schema가 BEGIN 전에 끄고, 커밋 전 foreign_key_check로 확인한다.
+    """
+    ensure_schema(engine)
+    with Session(engine) as db:
+        d = Decision(ticker="SOXL", side="buy", source="consult", decided_on=date(2026, 12, 8))
+        db.add(d)
+        db.flush()
+        db.add(ConsultMessage(decision_id=d.id, role="user", content=[{"type": "text"}]))
+        buy = Fill(
+            decision_id=d.id,
+            ticker="SOXL",
+            side="buy",
+            trade_date=date(2026, 12, 8),
+            price=Decimal("33.36"),
+            quantity=Decimal(30),
+            dedup_key="t:buy",
+        )
+        sell = Fill(
+            decision_id=d.id,
+            ticker="SOXL",
+            side="sell",
+            trade_date=date(2026, 12, 9),
+            price=Decimal("32.65"),
+            quantity=Decimal(30),
+            dedup_key="t:sell",
+        )
+        db.add_all([buy, sell])
+        db.flush()
+        db.add(
+            LotMatch(ticker="SOXL", buy_fill_id=buy.id, sell_fill_id=sell.id, quantity=Decimal(30))
+        )
+        db.commit()
+    _add_revision(
+        tmp_path,
+        monkeypatch,
+        """    with op.batch_alter_table("decisions", recreate="always") as batch:
+        batch.alter_column("emotion", type_=sa.String(32), existing_type=sa.String(16))
+    with op.batch_alter_table("fills", recreate="always") as batch:
+        batch.alter_column("ticker", type_=sa.String(20), existing_type=sa.String(16))""",
+    )
+    assert ensure_schema(engine) == "upgraded"
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ConsultMessage)) == 1
+        assert db.scalar(select(func.count()).select_from(LotMatch)) == 1
+        assert set(db.scalars(select(Fill.decision_id))) == {1}
+    with engine.connect() as conn:  # 다음 커넥션에서 외래 키가 다시 켜져 있다
+        assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+
+
+def test_migration_leaving_dangling_references_is_rolled_back(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """외래 키를 끈 채 돌므로, 끝에 foreign_key_check가 어긋남을 잡아 통째로 되돌린다."""
+    ensure_schema(engine)
+    _add_revision(
+        tmp_path,
+        monkeypatch,
+        '    op.execute("insert into consult_messages (decision_id, role, content) '
+        "values (999, 'u', '[]')\")",
+    )
+    with pytest.raises(RuntimeError, match="외래 키"):
+        ensure_schema(engine)
+    assert revision(engine) == SQLITE_BASELINE
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ConsultMessage)) == 0
+
+
+def test_first_connection_waits_for_a_writer_instead_of_failing(tmp_path: Path):
+    """새 파일을 WAL로 바꾸는 순간 다른 쪽이 쓰기 잠금을 잡고 있어도 기다렸다 연결한다.
+
+    WAL 전환은 busy timeout을 따르지 않아, 예전엔 웹·MCP 서버가 동시에 처음 뜨면 하나가 즉시
+    'database is locked'로 죽었다 (3프로세스 경합 24회 중 15회). 그 순간을 결정적으로 재현한다.
+    """
+    path = tmp_path / "fresh.db"
+    writer = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    writer.execute("create table t (x)")  # 아직 WAL 아님 (기본 rollback journal)
+    writer.execute("BEGIN IMMEDIATE")
+    threading.Timer(0.3, lambda: writer.execute("COMMIT")).start()
+    eng = make_engine(f"sqlite:///{path}")
+    try:
+        with eng.connect() as conn:  # 예전 코드: 여기서 즉시 OperationalError
+            assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+    finally:
+        eng.dispose()
+        writer.close()
 
 
 def test_postgres_is_left_to_alembic_cli():
@@ -134,7 +240,7 @@ def test_timestamps_come_back_utc_aware(engine: Engine):
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
-        ("sqlite:///data/ggeol.db", f"sqlite:///{ROOT_DIR}/data/ggeol.db"),
+        ("sqlite:///data/ggeol.db", f"sqlite:///{HOME_DIR}/data/ggeol.db"),
         ("sqlite:////abs/ggeol.db", "sqlite:////abs/ggeol.db"),
         ("sqlite:///:memory:", "sqlite:///:memory:"),
         ("postgresql+psycopg://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
