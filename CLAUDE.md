@@ -76,7 +76,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [x] 매일 작업 launchd 전환(로컬 `data/ops/daily.sh`) · [ ] 시세 공급자 교체(대체 공급자 필요)
 - [x] 보유 현황·계획 점검 (`/positions`): 손절 이탈·목표 도달·기간 초과·계획 없음 알림
 - [ ] 9단계(사용성): [x] 홈 태깅 카드 · [x] 상담 다른 날 이어가기 · [x] 모바일 레이아웃 점검 · [x] 야수의 심장 최소 버전 + 리포트 비교 섹션 · [ ] 실제 API 키 프롬프트 검증(유료) · [ ] 분봉 공급자 검토(공급자 필요)
-- [ ] 10단계(로컬 배포판, `docs/adr/0001`~`0004`): [x] MCP 서버 · [x] SQLite 기본·운영 DB(+마이그레이션 경로) · [x] PWA 매니페스트 · [x] 한 줄 설치 패키징(`ggeol`) · [ ] 폰 접속 가이드
+- [x] 10단계(로컬 배포판, `docs/adr/0001`~`0004`): [x] MCP 서버 · [x] SQLite 기본·운영 DB(+마이그레이션 경로) · [x] PWA 매니페스트 · [x] 한 줄 설치 패키징(`ggeol`) · [x] 폰 접속 가이드(README, Tailscale Serve)
 - [x] 런칭 준비: 프롬프트 개정, Dockerfile·compose app 프로필·/health, 에러 화면, 로그인 실패 지연, 기본 비밀값 경고, 첫 사용 안내, README, 결정 CSV 내보내기, 백업 스크립트
 
 ## 알려진 한계

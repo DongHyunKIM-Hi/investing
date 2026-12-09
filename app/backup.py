@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy.engine import make_url
+
 KEEP = 30  # 최근 백업 몇 개를 남길지
 
 
@@ -25,9 +27,10 @@ class BackupError(Exception):
 
 
 def sqlite_path(url: str) -> Path:
-    if not url.startswith("sqlite:///"):
-        raise BackupError(f"SQLite DB가 아닙니다 ({url.split('://')[0]}://…)")
-    return Path(url.removeprefix("sqlite:///"))
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "sqlite" or not parsed.database:
+        raise BackupError(f"SQLite DB 파일이 아닙니다 ({parsed.drivername}://…)")
+    return Path(parsed.database)  # URL 인코딩(%25 등)을 푼 실제 파일 경로
 
 
 def check(path: Path, what: str) -> int:

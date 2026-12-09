@@ -133,10 +133,29 @@ def serve(host: str, port: int, open_browser: bool) -> int:
     import uvicorn
 
     print(f"껄무새 탈출 → {url}   (끄려면 Ctrl+C) · 데이터: {HOME_DIR}", file=err)
+    if host == "0.0.0.0":
+        lan = _lan_ip()
+        print(
+            f"  같은 Wi-Fi의 폰에서: http://{lan or '<이 컴퓨터 IP>'}:{port}"
+            "   — 암호화되지 않으니 집 네트워크에서만 (밖에서는 README '폰에서 쓰기'의 Tailscale)",
+            file=err,
+        )
     if open_browser:
         threading.Thread(target=_open_when_ready, args=(url,), daemon=True).start()
     uvicorn.run("app.main:app", host=host, port=port, log_level="info")
     return 0
+
+
+def _lan_ip() -> str | None:
+    """폰에 알려 줄 이 컴퓨터의 내부망 주소. UDP 소켓을 '연결'만 해 보면(패킷은 안 보냄)
+    OS가 그 방향으로 쓸 내 주소를 고른다. 네트워크가 없으면 None."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        except OSError:
+            return None
+    return None if ip.startswith("127.") else ip
 
 
 def mcp() -> int:

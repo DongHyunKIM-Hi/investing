@@ -179,6 +179,29 @@ claude mcp add ggeol -- ggeol mcp
 주의: 이 경로의 대화 '원본'은 Claude Code에 남고 DB에는 구조화 기록(이유·감정·계획)만 저장됩니다 —
 대화 전문을 append-only로 저장하는 웹 상담과 다른 점이고, 판정·성적표는 동일하게 동작합니다.
 
+## 폰에서 쓰기
+
+앱은 컴퓨터에서 돌고, 폰은 브라우저로 열기만 합니다 (컴퓨터가 깨어 있어야 해요). 안전한 순서대로:
+
+**Tailscale — 추천 (어디서든, 암호화, 내 기기끼리만).** 컴퓨터와 폰에 [Tailscale](https://tailscale.com/download)을
+설치하고 같은 계정으로 로그인하세요 (개인 사용 무료). 그다음 `ggeol`을 켠 채로:
+
+```bash
+tailscale serve --bg 8000   # https://<컴퓨터>.<tailnet>.ts.net → 이 컴퓨터의 127.0.0.1:8000
+```
+
+출력된 `https://….ts.net` 주소를 폰에서 열고 로그인한 뒤 '홈 화면에 추가'하면 앱처럼 열립니다.
+`ggeol`은 여전히 127.0.0.1에서만 듣고, HTTPS(정식 인증서)는 Tailscale이 맡습니다 (tailnet에 MagicDNS와 HTTPS
+인증서가 켜져 있어야 함 — 새 tailnet은 기본으로 켜져 있음). `--bg`라 재부팅해도 유지되고, 확인은 `tailscale serve status`,
+끄기는 `tailscale serve off`. 자세한 건 [`tailscale serve` 문서](https://tailscale.com/docs/reference/tailscale-cli/serve).
+
+**같은 Wi-Fi — 간단, 집 네트워크에서만.** `ggeol --host 0.0.0.0`으로 켜면 폰에 입력할 주소(`http://192.168.…:8000`)를
+알려 줍니다. 이 연결은 비밀번호까지 암호화되지 않고 같은 네트워크의 누구나 로그인 화면에 닿을 수 있으니, 카페·회사
+Wi-Fi에서는 쓰지 마세요.
+
+비추천: 공개 터널(ngrok, Cloudflare Tunnel). 로그인 화면을 인터넷에 내놓게 되는데, 아래 위협 모델은 1인이 인터넷에
+노출되지 않은 채 쓰는 것을 전제로 합니다 (CSRF 토큰 없음).
+
 ## 매일 돌리기 (선택)
 
 미국 장 마감 뒤 시세를 받아 결과·보류 건 추적을 갱신합니다. 화면의 '시세·결과 재계산' 버튼과 같습니다.

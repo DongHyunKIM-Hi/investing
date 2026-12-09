@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from app import backup as bk
-from app.cli import _interactive, build_parser, ensure_setup, main, mcp_command
+from app.cli import _interactive, _lan_ip, build_parser, ensure_setup, main, mcp_command
 from app.config import Settings
 from app.paths import PKG_DIR, REPO_DIR, data_home, is_checkout
 
@@ -223,6 +223,11 @@ def test_backup_refuses_postgres_url():
 
 
 # ── ggeol 명령 ───────────────────────────────────────────────
+
+
+def test_lan_ip_is_a_private_address_or_none():
+    ip = _lan_ip()
+    assert ip is None or (ip.count(".") == 3 and not ip.startswith("127."))
 
 
 def test_parser_defaults_to_local_only():
