@@ -161,11 +161,11 @@ After the US market closes, fetch prices and refresh outcomes and skipped-trade 
 uv run python scripts/recompute.py              # everything (prints today's positions to check when done)
 uv run python scripts/review.py                 # last 7 days: consults, verdict-defying decisions, exits
 uv run python scripts/eval_snapshot.py          # scorecard + backtest summary as a markdown row for the ops log
-sh scripts/backup.sh                            # DB dump → data/backups/ (failures reported as failures, keeps 30)
-sh scripts/restore.sh data/backups/ggeol-XXXX.sql.gz --yes   # restore (backs up current state first)
+sh scripts/backup.sh                            # DB snapshot → data/backups/ggeol-*.db.gz (failures reported as failures, keeps 30)
+sh scripts/restore.sh data/backups/ggeol-XXXX.db.gz --yes    # restore (backs up current state first; .sql.gz for PostgreSQL)
 ```
 ```cron
-PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron's default PATH has neither docker nor uv
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron's default PATH doesn't include uv
 0 8 * * 2-6  cd /path/to/investing && uv run python scripts/recompute.py >> data/logs/cron-recompute.log 2>&1
 30 8 * * *   cd /path/to/investing && sh scripts/backup.sh >> data/logs/cron-backup.log 2>&1
 50 8 * * 1   cd /path/to/investing && uv run python scripts/review.py >> data/logs/cron-review.log 2>&1
