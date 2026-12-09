@@ -85,7 +85,9 @@
       화면 10개 HTML 동일 확인), SQLite에도 alembic 마이그레이션 경로(`app/schema.py`: 빈 DB는 생성+도장, 이후 자동 적용),
       SQLite 백업·복원(온라인 백업 API), 테스트 기본 SQLite + CI Postgres 병행. 전환 중 잠복 버그 3개 수리(시각 naive,
       MCP 단독 설치본 테이블 없음, 같은 분 백업·복원 시 원본 덮어씀). Docker는 선택(`--profile postgres`)
-- [ ] 폰 접속 가이드(Tailscale 등)
+- [x] 폰 접속 가이드 (2026-12-09, README '폰에서 쓰기'): Tailscale Serve(HTTPS·내 기기끼리, 앱은 127.0.0.1 그대로) 추천,
+      같은 Wi-Fi는 `ggeol --host 0.0.0.0`이 폰 주소를 출력(집에서만), 공개 터널은 위협 모델상 비추천.
+      앱은 상대 경로만 써서 HTTPS 프록시 뒤에서 그대로 동작. Tailscale 실기기 확인은 아직 (명령은 공식 문서 기준)
 - AWS 배포(구 4단계 계획)는 "원할 때 켜는 옵션"으로 강등 — B2B 전환 시 새 ADR로 재결정
 
 ## 하지 않을 것

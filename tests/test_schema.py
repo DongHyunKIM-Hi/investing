@@ -198,6 +198,23 @@ def test_first_connection_waits_for_a_writer_instead_of_failing(tmp_path: Path):
         writer.close()
 
 
+def test_data_home_with_url_special_characters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """폴더 이름에 %·?가 있어도(예: 'a%20b?c') 설정·엔진·백업이 모두 같은 실제 파일을 가리킨다."""
+    from app.backup import sqlite_path
+
+    home = tmp_path / "a%20b?c"
+    monkeypatch.setattr("app.config.HOME_DIR", home)
+    url = Settings(database_url="sqlite:///data/ggeol.db").database_url
+    eng = make_engine(url)
+    try:
+        assert ensure_schema(eng) == "created"
+    finally:
+        eng.dispose()
+    assert (home / "data" / "ggeol.db").is_file()
+    assert sqlite_path(url) == home / "data" / "ggeol.db"
+    assert not (tmp_path / "a b").exists() and not (tmp_path / "a%20b").exists()
+
+
 def test_postgres_is_left_to_alembic_cli():
     eng = make_engine("postgresql+psycopg://u:p@localhost:1/none")  # 연결하지 않는다
     assert ensure_schema(eng) == "skipped"

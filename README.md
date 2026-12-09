@@ -182,6 +182,30 @@ Note: on this path the conversation transcript stays in Claude Code; the DB stor
 record (reasons, emotion, plan) — unlike the web consult, which stores the full conversation append-only.
 Verdicts and the scorecard behave identically.
 
+## On your phone
+
+The app runs on your computer; the phone just opens it in a browser (the computer has to be awake). Safest first:
+
+**Tailscale — recommended (anywhere, encrypted, only your own devices).** Install [Tailscale](https://tailscale.com/download)
+on the computer and the phone and sign in with the same account (free for personal use). Then, with `ggeol` running:
+
+```bash
+tailscale serve --bg 8000   # https://<computer>.<tailnet>.ts.net → this computer's 127.0.0.1:8000
+```
+
+Open the printed `https://….ts.net` address on the phone, log in, and "Add to Home Screen" — it opens like an app.
+`ggeol` itself still listens only on 127.0.0.1; Tailscale terminates HTTPS with a real certificate (MagicDNS and HTTPS
+certificates must be enabled for the tailnet — they are by default for new tailnets). `--bg` keeps it on across reboots;
+`tailscale serve status` shows it and `tailscale serve off` stops it. See the
+[`tailscale serve` reference](https://tailscale.com/docs/reference/tailscale-cli/serve).
+
+**Same Wi-Fi — quick, home network only.** Run `ggeol --host 0.0.0.0`; it prints the address to type on the phone
+(`http://192.168.…:8000`). This traffic, password included, is not encrypted and anyone on that network can reach the login
+page — never on café or office Wi-Fi.
+
+Not recommended: public tunnels (ngrok, Cloudflare Tunnel). They put the login page on the internet, and the threat model
+below assumes a single user who isn't exposed there (no CSRF tokens).
+
 ## Daily operation (optional)
 
 After the US market closes, fetch prices and refresh outcomes and skipped-trade tracking. Same as the "recompute prices & outcomes" button in the UI.

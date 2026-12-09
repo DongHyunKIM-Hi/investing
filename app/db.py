@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -33,7 +33,7 @@ def _use_wal(cur: Any) -> None:
 def make_engine(url: str) -> Engine:
     """DATABASE_URL에 맞는 엔진. SQLite(기본, 설치 0)와 Postgres(선택) 둘 다 지원."""
     if url.startswith("sqlite"):
-        path = url.removeprefix("sqlite:///")
+        path = make_url(url).database or ""  # URL 인코딩을 푼 실제 파일 경로
         if path and path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)  # 첫 실행에 data/ 가 없어도 되게
         # check_same_thread: FastAPI는 스레드 풀에서 요청을 처리하므로 커넥션이 스레드를 넘나든다

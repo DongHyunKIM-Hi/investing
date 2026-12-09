@@ -34,7 +34,9 @@ class Settings(BaseSettings):
         path = v.removeprefix(prefix)
         if not v.startswith(prefix) or path in ("", ":memory:") or Path(path).is_absolute():
             return v
-        return prefix + str(HOME_DIR / path)
+        # SQLAlchemy는 URL 경로의 %XX를 풀고 ? 뒤를 쿼리로 읽는다 — 폴더 이름에 든 %·?가 그대로면
+        # 다른 파일을 연다 (공백·한글·# 은 그대로 둬도 된다)
+        return prefix + str(HOME_DIR / path).replace("%", "%25").replace("?", "%3F")
 
     @field_validator("log_file", mode="after")
     @classmethod
