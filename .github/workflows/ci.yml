@@ -1,6 +1,5 @@
 # 검사 게이트: CLAUDE.md의 "변경 후 항상 실행"과 같은 명령을 PR·main 푸시마다 돌린다.
-# HTTP 화면 테스트가 테스트 전용 DB(ggeol_test)를 쓰므로 postgres 서비스를 띄운다
-# (로컬에 Postgres가 없으면 해당 테스트만 건너뛰고 나머지는 그대로 돈다).
+# 테스트는 기본 SQLite(운영과 같은 방언, ADR-0003)로 한 번, 선택 지원인 Postgres로 한 번 더 돈다.
 name: ci
 
 on:
@@ -36,3 +35,7 @@ jobs:
       - run: uv run ruff format --check app tests scripts
       - run: uv run pyright
       - run: uv run pytest -q --cov=app --cov-report=term-missing:skip-covered
+      - name: pytest (Postgres)
+        run: uv run pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_test

@@ -7,5 +7,5 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY . .
 RUN uv sync --frozen --no-dev
 EXPOSE 8000
-# 마이그레이션을 먼저 적용하고 서버를 띄운다
-CMD ["sh", "-c", "uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# DB를 먼저 준비하고 서버를 띄운다 (SQLite: 첫 실행 생성·밀린 마이그레이션 / Postgres: alembic upgrade head)
+CMD ["sh", "-c", "uv run python -m app.schema && uv run uvicorn app.main:app --host 0.0.0.0 --port 8000"]

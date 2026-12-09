@@ -21,12 +21,14 @@ sys.path.insert(0, str(ROOT))
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.logging_setup import configure_logging  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.market.prices import PriceService  # noqa: E402
 from app.services.review import DAYS, review_lines  # noqa: E402
 from app.services.weekly import weekly_review  # noqa: E402
 
 
 def main(args: list[str]) -> int:
+    ensure_schema()  # 코드가 먼저 바뀐 날 cron이 돌아도 밀린 마이그레이션부터 적용
     configure_logging(logging.WARNING, settings.log_file, suffix="review")
     days = int(args[0]) if args else DAYS
     with SessionLocal() as db:

@@ -4,12 +4,11 @@
 
 ## 실행
 ```bash
-docker compose up -d                 # PostgreSQL 16 (localhost:5432, ggeol/ggeol)
-uv run alembic upgrade head          # 마이그레이션
 uv run fastapi dev app/main.py       # http://localhost:8000 (비밀번호: .env 의 APP_PASSWORD)
-docker compose --profile app up -d --build   # 앱까지 컨테이너로 (Dockerfile, /health 헬스체크)
-DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # SQLite 모드: Docker·alembic 없이 (ADR-0002)
+docker compose --profile app up -d --build   # 앱을 컨테이너로 (Dockerfile, /health 헬스체크, SQLite는 appdata 볼륨)
+docker compose --profile postgres up -d      # 선택: PostgreSQL 16 (localhost:5432) — .env DATABASE_URL을 바꾸고 `uv run python -m app.schema`
 ```
+- **DB는 SQLite 파일 하나**(`data/ggeol.db`, ADR-0003) — 라이브 운영 DB도 이것 (2026-12-09 Postgres에서 이전, 행 단위 검증). 상대 경로는 프로젝트 기준으로 고정(`config._anchor_sqlite_path`). 스키마는 `app/schema.py`의 `ensure_schema`가 웹·MCP 서버·cron 스크립트 시작 때 관리: 빈 DB는 `create_all` + alembic head 도장, 이후엔 밀린 리비전 자동 적용. 과거 리비전은 Postgres 전용이라 SQLite에 처음부터 돌리지 않음(`env.py`가 막음). Postgres는 선택이며 `alembic upgrade head`(= `python -m app.schema`)로 관리
 - 사용자용 안내는 `README.md`, 환경 변수 목록은 `.env.example`. 로그는 `app/logging_setup.py`(stdout + `LOG_FILE` 회전 파일. 스크립트는 `suffix`로 옆 파일에 써서 회전이 겹치지 않음). 기본 비밀값(APP_PASSWORD·SESSION_SECRET)이면 시작 로그와 로그인 화면에 경고
 - `.env`에 `ANTHROPIC_API_KEY`가 있으면 대화형 상담, 없으면 폼 + 키워드 태그 추천으로 동작
 - Claude Code 상담(MCP): 리포 안에서는 `.mcp.json` 자동 인식, 밖에서는 `claude mcp add ggeol -- uv --directory <repo> run python -m app.mcp_server`
@@ -22,6 +21,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 ```
 
 ## 구조
+- `app/db.py`·`app/schema.py` — 엔진(SQLite는 WAL·외래키·잠금 대기 30초·레거시 트랜잭션 제어 끄고 SQLAlchemy가 BEGIN — savepoint·DDL 원자성) / 스키마 준비. `scripts/backup.sh`·`restore.sh`는 `DATABASE_URL`로 SQLite(온라인 백업 API, `scripts/sqlite_copy.py`)와 Postgres(pg_dump)를 고름. `scripts/pg_to_sqlite.py`는 이전용 1회 도구
 - `app/models.py` — Decision(결정: 이유·감정·context·outcome·판정·`action_note`=판정 거스른 이유), ConsultMessage(상담 대화), Fill(체결), LotMatch(FIFO 매칭), PriceBar/PriceCoverage(시세 캐시), JobRun(재계산 마지막 실행 기록, `services/jobs.py`: 화면 버튼·cron 모두 기록, `/health`의 `recompute_stale`과 보유 현황 '마지막 재계산'에 씀)
 - `app/taxonomy.py` — 이유·감정 고정 어휘. **key는 유사도 매칭 기준이므로 바꾸지 말 것** (label만 수정 가능)
 - `app/services/importer/` — `csv_parser`(CSV·xlsx→ParsedFill, 위쪽 제목 줄 자동 건너뜀), `presets`(증권사별 매핑·헤더 추측), `fifo`, `pipeline`(DB 저장, 같은 날·종목·방향 체결을 Decision 하나로 묶음. 상담 결정과 연결: 같은 날 수동 체결 → 상담일 전후 3일/+1일 순)
@@ -45,15 +45,16 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/mcp_server.py` — Claude Code용 MCP 서버 (로컬 배포판, `docs/adr/0001`): consult_start→record(판정)→action·record_fill·positions·scorecard·recompute_all 7개 도구. 대화는 사용자의 Claude가 진행하고 DB엔 구조화 기록만 저장. 구현 함수는 Session·PriceService 주입이라 테스트 가능(`test_mcp_db`). **의사 결정 기록은 `docs/adr/`** (맥락→대안→결정→트레이드오프, 사후 수정 금지)
 - `app/routers/` + `app/templates/` — FastAPI + Jinja2 + HTMX (JS 프론트엔드 없음). `/trades/{id}` 결정 상세(체결·결과·태그 수정), `trades/_fills.html`은 판정 화면과 상세 화면이 함께 씀. `/trades/export.csv` 결정 전체 내보내기. HTTPException·500은 `error.html`로 렌더
 - `app/services/llm/prompts/` — 상담 지침. 화면이 첫 질문("왜 사려고/팔려고 하세요?")을 고정 멘트로 먼저 보여주므로(`consult/_messages.html`) 프롬프트는 그 답부터 받는 전제. 사용자가 한 번에 다 말하면 첫 턴에 기록, 권유·전망 금지, 어긋남은 숫자로 한 번만 짚기
-- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — pg_dump → `data/backups/` 30개 보관, `scripts/restore.sh <덤프> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
+- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — SQLite 사본(`.db.gz`) 또는 pg_dump(`.sql.gz`) → `data/backups/` 30개 보관, `scripts/restore.sh <백업> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
 
 ## 규칙
 - 계산 로직은 DB 없는 순수 함수로 두고 `tests/`에서 단위 테스트
 - 실현 수익률은 실제 체결가·수수료 기준, 기간 비교(SPY 대비·낙폭·매도 후 20일)는 `adj_close` 기준
 - 결정 시점 지표는 **전 거래일까지만** 사용 (당일 종가 미반영, 미래 정보 누출 방지). '오늘'은 서버 날짜라 컨테이너는 `TZ=Asia/Seoul`로 띄움 (UTC면 미국 장 마감 뒤에도 그날 종가가 다음 날까지 빠짐)
-- 모델 변경 시 `uv run alembic revision --autogenerate -m "..."` 후 생성된 파일 검토
+- 모델 변경 시 `uv run alembic revision --autogenerate -m "..."` 후 생성된 파일 검토 — 리비전은 SQLite(batch 모드)와 Postgres 양쪽에서 돌아야 한다. 적용은 앱·스크립트 시작 시 자동(SQLite). 시각 컬럼은 `UTCDateTime`, 금액은 `Money`, JSON은 `JSONCol`
+- 테스트는 기본 SQLite 임시 파일(운영 DB에 못 닿게 conftest가 `DATABASE_URL`부터 바꿈). Postgres로도: `TEST_DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_test uv run pytest -q` (CI는 둘 다)
 - 등락 색상은 국내 관례: 상승 빨강(`.up`), 하락 파랑(`.down`)
-- 금액은 `Decimal`(DB `Numeric`), 분석은 pandas float
+- 금액은 `Decimal`(DB는 `Money`: Postgres `Numeric`, SQLite TEXT), 분석은 pandas float
 - 체결(Fill)은 CSV 원본 그대로 저장, 분할 보정은 계산할 때만 (`split_factor`)
 - 판정 화면에는 표본 수와 "투자 자문 아님"을 항상 표시
 - 유사 전적·패턴은 **판정 시점 이전에 청산된** 매매만 사용 (`Case.resolved_before`)
@@ -88,4 +89,4 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 보유 현황의 계획은 지금 열린 lot 중 가장 최근 상담 하나만 보여줌. 같은 종목을 여러 번 상담해 샀으면 이전 계획은 무시됨. 평단가는 전체 lot 기준이라 그 상담의 매수가와 다를 수 있음
 - 백테스트 화면의 '너무 일찍 판 비율'은 청산 후 20거래일 데이터를 쓰므로 그 시점엔 몰랐던 정보가 섞일 수 있음
 - 백테스트는 승패가 확정된 매매만 채점 — 미확정 제외 건수를 화면에 병기하지만, 제외가 많을수록 생존 편향 가능
-- SQLite 모드(ADR-0002)는 첫 실행 `create_all`로 스키마를 만들고 **마이그레이션이 없음** — 모델이 바뀌면 기존 SQLite 파일에 새 컬럼이 안 생긴다 (배포판 업그레이드 경로는 수요 생기면 새 ADR). 금액은 TEXT로 저장(Decimal 보존), 임베딩(pgvector) 옵션 없음. 방언 민감 지점은 `tests/test_sqlite.py`가 고정
+- SQLite 운영(ADR-0003): 동시 쓰기는 DB 전체 잠금(WAL로 읽기는 안 막힘). 읽은 뒤 쓰는 트랜잭션은 그 사이 다른 쪽이 커밋하면 바로 SQLITE_BUSY로 실패할 수 있음(1인·cron 아침이라 수용). 금액은 TEXT 저장(Decimal 보존), 시각은 UTC 저장. pgvector 임베딩 설계(EVALUATION.md §7)는 Postgres 전제라 착수 시 새 ADR. 방언 민감 지점은 `tests/test_sqlite.py`, 스키마·트랜잭션은 `tests/test_schema.py`가 고정. 옛 Postgres 운영 데이터는 `investing_pgdata` 볼륨과 `data/backups/ggeol-20261209-184901.sql.gz`에 보존(컨테이너는 중지)

@@ -9,7 +9,7 @@
 
 It's a single-user trade-counseling tool for the retail investor stuck in the "I should have bought… I should have sold…" loop (in Korean slang, a *ggeolmusae* — the "shoulda parrot"). It never forecasts stocks and never picks tickers. It only answers one question: *"What happened the last times __you__ did this?"* US stocks only. A personal, record-based reference tool — not investment advice.
 
-FastAPI · PostgreSQL · Jinja2 + HTMX (zero hand-written JS) · Claude API (optional) — ~5,100 lines of Python, designed, built, and operated by one person.
+FastAPI · SQLite (PostgreSQL optional) · Jinja2 + HTMX (zero hand-written JS) · Claude API (optional) — ~5,100 lines of Python, designed, built, and operated by one person.
 
 <p align="center"><img src="docs/screenshots/verdict.png" width="760" alt="Buy verdict screen — win rate of similar past trades, patterns, plan, and the most similar past buys"></p>
 
@@ -95,36 +95,35 @@ Full methodology — metrics (BSS, calibration, ticker-block bootstrap CI), the 
 flowchart LR
     B[Browser<br>server-rendered + HTMX] --> R[FastAPI routers]
     R --> S[Service layer — pure functions<br>FIFO · indicators · similarity · verdict · scorecard · report]
-    S --> DB[(PostgreSQL<br>decisions · fills · conversations · price cache)]
+    S --> DB[(SQLite file — PostgreSQL optional<br>decisions · fills · conversations · price cache)]
     R -. optional .-> C[Claude API<br>conversational consult → structured record]
     Y[yfinance] -- daily prices --> S
     CRON[cron<br>recompute · backup · review] --> S
 ```
 
-- Computation lives in **pure functions** with no DB access, covered by unit tests (160+ today; CI runs ruff, pyright, pytest, shellcheck, plus HTTP tests against a dedicated Postgres)
+- Computation lives in **pure functions** with no DB access, covered by unit tests (220+ today; CI runs ruff, pyright, shellcheck, and the full pytest suite twice — on SQLite and on PostgreSQL)
 - Consult conversations store Claude API content blocks **append-only, verbatim** (thinking blocks are never modified); structured output has a four-layer defense: strict schema → Pydantic re-validation → retry on error → form fallback
 - Without an API key the app runs on form input + keyword tag suggestions (every feature works without an LLM)
 
 ## Getting started
 
-### The easy way — no Docker, no database setup (SQLite mode)
+No Docker, no database server — the database is a single file.
 
 ```bash
 cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
 uv sync
-DATABASE_URL=sqlite:///data/ggeol.db uv run fastapi dev app/main.py  # http://localhost:8000
+uv run fastapi dev app/main.py  # http://localhost:8000
 ```
 
-The database is a single file (`data/ggeol.db`), created automatically on first run — nothing to install or migrate. Built for the non-developer install path ([ADR-0002](docs/adr/0002-sqlite-mode.md)); note SQLite installs have no schema-migration path yet when models change.
+The database (`data/ggeol.db`) is created automatically on first run, and when a new version changes the schema, the app applies the pending migrations itself on startup — there is no migrate step to remember. The live deployment runs on this same path ([ADR-0003](docs/adr/0003-sqlite-default.md)).
 
-### With PostgreSQL (the default for development and live ops)
+### Optional: PostgreSQL
 
 ```bash
-cp .env.example .env            # set APP_PASSWORD and SESSION_SECRET — required
-docker compose up -d            # PostgreSQL 16
-uv sync
-uv run alembic upgrade head
-uv run fastapi dev app/main.py  # http://localhost:8000
+docker compose --profile postgres up -d   # PostgreSQL 16 on localhost:5432
+# .env: DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol
+uv run python -m app.schema               # = alembic upgrade head
+uv run fastapi dev app/main.py
 ```
 
 With `ANTHROPIC_API_KEY` in `.env` you consult through a Claude conversation; without it, the app uses forms + keyword suggestions.
@@ -175,7 +174,7 @@ PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron's default PATH has 
 ## Deploying as a container
 
 ```bash
-docker compose --profile app up -d --build      # db + app (http://localhost:8000, /health)
+docker compose --profile app up -d --build      # app + SQLite in the appdata volume (http://localhost:8000, /health)
 curl -s localhost:8000/health                   # DB connectivity, last recompute time, recompute_stale=true after 3+ idle days
 ```
 

@@ -9,7 +9,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT_DIR / ".env", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol"
+    # 기본은 SQLite 파일 하나 (ADR-0003). Postgres를 쓰려면 postgresql+psycopg://... 로 바꾼다
+    database_url: str = "sqlite:///data/ggeol.db"
     app_password: str = "change-me"
     session_secret: str = "dev-secret-change-me"
     anthropic_api_key: str = ""
@@ -19,6 +20,16 @@ class Settings(BaseSettings):
     consult_effort: str = "low"  # 대화형 상담은 짧은 응답 위주라 낮은 effort로 충분
     upload_dir: Path = ROOT_DIR / "data" / "uploads"
     log_file: Path | None = None  # 있으면 앱·cron 스크립트 로그를 이 파일에도 남김 (5MB×5 회전)
+
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _anchor_sqlite_path(cls, v: str) -> str:
+        """SQLite 상대 경로는 실행 위치가 아니라 프로젝트 기준 — cron·MCP·터미널이 같은 파일."""
+        prefix = "sqlite:///"
+        path = v.removeprefix(prefix)
+        if not v.startswith(prefix) or path in ("", ":memory:") or Path(path).is_absolute():
+            return v
+        return prefix + str(ROOT_DIR / path)
 
     @field_validator("log_file", mode="after")
     @classmethod

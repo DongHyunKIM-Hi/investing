@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
 from app.models import Decision, Fill
+from app.schema import ensure_schema
 from app.services.beast import is_beast
 from app.services.beast import plan_error as beast_plan_error
 from app.services.consult import (
@@ -406,6 +407,7 @@ def recompute_all() -> str:
 
 
 def main() -> None:
+    ensure_schema()  # 웹을 한 번도 안 띄운 설치본도 첫 도구 호출에 테이블이 있게
     mcp.run()
 
 

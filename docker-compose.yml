@@ -1,6 +1,31 @@
 services:
+  # 앱을 컨테이너로 띄우기: docker compose --profile app up -d --build
+  # DB는 기본 SQLite — appdata 볼륨의 파일 하나라 DB 컨테이너가 필요 없다 (ADR-0003).
+  # (개발 중에는 컨테이너 없이 `uv run fastapi dev app/main.py`면 된다)
+  app:
+    build: .
+    profiles: ["app"]
+    env_file: .env
+    environment:
+      # Postgres를 쓰려면: postgresql+psycopg://ggeol:ggeol@db:5432/ggeol 로 바꾸고 --profile postgres 도 함께
+      DATABASE_URL: sqlite:////srv/data/ggeol.db
+      LOG_FILE: /srv/data/logs/app.log  # appdata 볼륨에 남음 (docker logs 에도 그대로 나옴)
+      TZ: Asia/Seoul  # 결정일과 '전 거래일까지' 지표가 서버 날짜를 쓴다. UTC면 미국 장 마감 뒤에도 그날 종가가 다음 날까지 빠짐
+    ports:
+      - "8000:8000"
+    volumes:
+      - appdata:/srv/data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health')\""]
+      interval: 30s
+      retries: 3
+    restart: unless-stopped
+
+  # 선택: PostgreSQL 16 (localhost:5432, ggeol/ggeol) — docker compose --profile postgres up -d
+  # 쓰려면 .env의 DATABASE_URL을 postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol 로
   db:
     image: postgres:16
+    profiles: ["postgres"]
     environment:
       POSTGRES_USER: ggeol
       POSTGRES_PASSWORD: ggeol
@@ -13,29 +38,6 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ggeol"]
       interval: 2s
       retries: 15
-
-  # 앱까지 컨테이너로 띄우기: docker compose --profile app up -d --build
-  # (개발 중에는 `docker compose up -d`로 DB만 띄우고 `uv run fastapi dev`를 쓴다)
-  app:
-    build: .
-    profiles: ["app"]
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://ggeol:ggeol@db:5432/ggeol
-      LOG_FILE: /srv/data/logs/app.log  # appdata 볼륨에 남음 (docker logs 에도 그대로 나옴)
-      TZ: Asia/Seoul  # 결정일과 '전 거래일까지' 지표가 서버 날짜를 쓴다. UTC면 미국 장 마감 뒤에도 그날 종가가 다음 날까지 빠짐
-    ports:
-      - "8000:8000"
-    volumes:
-      - appdata:/srv/data
-    depends_on:
-      db:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8000/health')\""]
-      interval: 30s
-      retries: 3
-    restart: unless-stopped
 
 volumes:
   pgdata:

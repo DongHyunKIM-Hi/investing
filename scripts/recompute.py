@@ -25,6 +25,7 @@ from app.config import settings  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.logging_setup import configure_logging  # noqa: E402
 from app.models import Fill  # noqa: E402
+from app.schema import ensure_schema  # noqa: E402
 from app.services.holdings import watches  # noqa: E402
 from app.services.jobs import RECOMPUTE, record_run  # noqa: E402
 from app.services.market.prices import PriceService  # noqa: E402
@@ -34,6 +35,7 @@ URGENT = 2  # watch.urgency 가 이 값 이하(high·good·mid)면 출력
 
 
 def main(only: list[str]) -> int:
+    ensure_schema()  # 코드가 먼저 바뀐 날 cron이 돌아도 밀린 마이그레이션부터 적용
     configure_logging(logging.WARNING, settings.log_file, suffix="recompute")
     with SessionLocal() as db:
         tickers = [t.upper() for t in only] or list(db.scalars(select(Fill.ticker).distinct()))
