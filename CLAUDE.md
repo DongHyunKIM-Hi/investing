@@ -30,7 +30,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/cleanup.py` — 정리할 결정 찾기 (순수 함수): 판정 전에 멈춘 상담(1일+), 샀다는데 체결 없음(3일+), 실행/보류 미정(1일+). `/trades/cleanup` 화면, 매매 기록 머리에 건수 링크
 - `app/services/manual.py` — 상담 뒤 체결 직접 기록(`dedup_key`가 `manual:`로 시작)·삭제. CSV로 같은 날 체결이 들어오면 수동 체결은 CSV로 대체됨
 - `app/services/beast.py` — 야수의 심장(매수 전용 하이리스크 1~2거래일 단타) 모드 (순수 함수): `context.mode="beast"`, 목표가·손절가·기간(1~2일) 없이는 판정 거부(폼·대화 모두), judge에서 `same_mode`로 단타는 단타끼리만 비교. **종목 추천은 하지 않음** (ROADMAP '하지 않을 것' 유지)
-- `app/services/market/` — `provider`(yfinance, 일시 오류 3회 재시도), `prices`(DB 캐시), `snapshot`(결정 시점 지표)
+- `app/services/market/` — `provider`(yfinance, 일시 오류 3회 재시도, **종가 확정된 날만** — 미국 동부 16:30 전의 그날 바는 버림. 장중 가격이 캐시에 종가로 굳지 않게), `prices`(DB 캐시), `snapshot`(결정 시점 지표)
 - `app/services/outcomes.py` — 결과 지표·계획 준수 여부 (순수 함수)
 - `app/services/scorecard.py` — 상담 성적표 (`/backtest` 상단, 순수 함수): 상담 당시 판정(verdict, 고정값) vs 실제 결과·'샀다면' 결과, 판정 적중률, 판정을 따른 비율, Brier. 엔진 백테스트와 달리 '그때 화면에 떴던 판정'을 채점
 - `app/services/chart.py` — 결정 전후 종가 흐름 SVG (순수 함수, JS 없음): ▲매수 ▼매도, 목표가·손절가·평단 점선, 결정일 세로선. `chart_data.py`가 캐시 시세·FIFO 짝 체결을 모아 결정 상세·판정 화면에 그림

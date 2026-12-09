@@ -1,12 +1,16 @@
 """시세 캐시 증분 페치 — 전체 이력 재요청이 없음을 고정한다. 테스트 전용 Postgres 필요."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
+import pandas as pd
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import PriceBar, PriceCoverage
+from app.services.market import provider as provider_mod
 from app.services.market.prices import PriceService
+from app.services.market.provider import YahooProvider
 from tests.fakes import FakeProvider
 
 T = "ZZZT"  # 실존하지 않는 테스트 전용 티커
@@ -91,6 +95,42 @@ def test_forward_extension_with_no_bars_yet_stays_retryable(db_session: Session)
     assert df.index.max() == date(2026, 3, 2)
     cov = db_session.get(PriceCoverage, T)
     assert cov is not None and cov.end == date(2026, 3, 2)
+
+
+def test_intraday_price_never_freezes_as_close(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    """장중에 받은 시세가 그날 종가로 캐시에 굳지 않는다 (2026-12-09 장중 실측 회귀).
+
+    장중엔 그날 바를 받지 않고, 마감 뒤 다음 요청에서 확정 종가가 들어온다.
+    """
+    live = {"close": 725.06}  # 장중 가격 → 마감 뒤 종가로 바뀐다
+
+    class Ticker:
+        def __init__(self, symbol: str):
+            pass
+
+        splits = pd.Series(dtype=float)  # 분할 없음
+
+        def history(self, start: date, end: date, **_: object) -> pd.DataFrame:
+            days = [d for d in pd.bdate_range(start, end) if d.date() < end]
+            px = [live["close"] if d.date() == date(2026, 12, 9) else 700.0 for d in days]
+            idx = pd.DatetimeIndex(days).tz_localize("America/New_York")
+            return pd.DataFrame({"Close": px, "Adj Close": px, "Volume": 1}, index=idx)
+
+    monkeypatch.setattr(provider_mod.yf, "Ticker", Ticker)
+    now = {"t": datetime(2026, 12, 9, 16, 17, tzinfo=UTC)}  # 11:17 ET
+    prices = PriceService(db_session, provider=YahooProvider(clock=lambda: now["t"]))
+
+    df = prices.bars(T, date(2026, 12, 1), date(2026, 12, 9))
+    assert df.index.max() == date(2026, 12, 8)
+    cov = db_session.get(PriceCoverage, T)
+    assert cov is not None and cov.end == date(2026, 12, 8)
+
+    live["close"] = 727.50
+    now["t"] = datetime(2026, 12, 9, 23, 0, tzinfo=UTC)  # 18:00 ET (한국 아침 8시)
+    df = prices.bars(T, date(2026, 12, 1), date(2026, 12, 9))
+    assert df["close"].iloc[-1] == 727.50 and df.index.max() == date(2026, 12, 9)
 
 
 def test_initial_fetch_with_no_data_creates_no_coverage(db_session: Session):
