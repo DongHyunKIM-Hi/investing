@@ -160,11 +160,11 @@ claude mcp add ggeol -- uv --directory /path/to/investing run python -m app.mcp_
 uv run python scripts/recompute.py              # 전체 (끝나면 오늘 점검할 보유 종목을 출력)
 uv run python scripts/review.py                 # 지난 7일 회고: 상담·판정 거스른 결정·청산
 uv run python scripts/eval_snapshot.py          # 성적표·백테스트 요약을 운영 로그용 표 행으로
-sh scripts/backup.sh                            # DB 덤프 → data/backups/ (실패를 실패로 보고, 30개 보관)
-sh scripts/restore.sh data/backups/ggeol-XXXX.sql.gz --yes   # 복원 (먼저 현재 상태를 백업함)
+sh scripts/backup.sh                            # DB 사본 → data/backups/ggeol-*.db.gz (실패를 실패로 보고, 30개 보관)
+sh scripts/restore.sh data/backups/ggeol-XXXX.db.gz --yes    # 복원 (먼저 현재 상태를 백업함. PostgreSQL이면 .sql.gz)
 ```
 ```cron
-PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron 기본 PATH엔 docker·uv가 없다
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin   # cron 기본 PATH엔 uv가 없다
 0 8 * * 2-6  cd /path/to/investing && uv run python scripts/recompute.py >> data/logs/cron-recompute.log 2>&1
 30 8 * * *   cd /path/to/investing && sh scripts/backup.sh >> data/logs/cron-backup.log 2>&1
 50 8 * * 1   cd /path/to/investing && uv run python scripts/review.py >> data/logs/cron-review.log 2>&1

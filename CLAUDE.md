@@ -33,7 +33,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/services/outcomes.py` — 결과 지표·계획 준수 여부 (순수 함수)
 - `app/services/scorecard.py` — 상담 성적표 (`/backtest` 상단, 순수 함수): 상담 당시 판정(verdict, 고정값) vs 실제 결과·'샀다면' 결과, 판정 적중률, 판정을 따른 비율, Brier. 엔진 백테스트와 달리 '그때 화면에 떴던 판정'을 채점
 - `app/services/chart.py` — 결정 전후 종가 흐름 SVG (순수 함수, JS 없음): ▲매수 ▼매도, 목표가·손절가·평단 점선, 결정일 세로선. `chart_data.py`가 캐시 시세·FIFO 짝 체결을 모아 결정 상세·판정 화면에 그림
-- `app/services/review.py` — 주간 회고 (순수 함수): 지난 7일 상담·판정 거스른 결정·청산·점검 알림. `weekly.py`가 DB에서 재료를 모아 홈 카드와 `scripts/review.py`(월요일 cron 메일용)가 같이 씀
+- `app/services/review.py` — 주간 회고 (순수 함수): 지난 7일 상담·판정 거스른 결정·청산·점검 알림. `weekly.py`가 DB에서 재료를 모아 홈 카드와 `scripts/review.py`(운영 스케줄이 주 1회 부름)가 같이 씀
 - `app/services/report.py` — 껄껄껄 리포트: 이유·감정·상황·계획·종목별 성적, 반복 실수 Top 3, 너무 일찍 판 비율 (순수 함수)
 - `app/services/recompute.py` — 티커 단위로 FIFO → context → outcome 재계산, `track_skipped`(보류한 상담 결정의 '샀다면' 결과를 `outcome`에 `status: skipped`로 기록)
 - `app/services/engine/` — 판정 엔진 (전부 순수 함수): `case`(Decision→Case, 매수·매도, `followed`=추천·비추천을 따랐나), `similarity`(유사 전적 Top-K. 확신도·계획 기간 항목과 시장 국면 척도 `REGIME_SCALES`는 기본 꺼짐), `verdict`(베타 스무딩 승률·판정·패턴), `checks`(매수 계획·매도 위험 신호), `summary`(판정 화면 맨 위 한 줄 결론: 승률 → 나쁜 패턴 → 급한 경고, `verdict_detail.headline`에 고정), `backtest`(엔진 사후 검증)
@@ -45,7 +45,8 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/mcp_server.py` — Claude Code용 MCP 서버 (로컬 배포판, `docs/adr/0001`): consult_start→record(판정)→action·record_fill·positions·scorecard·recompute_all 7개 도구. 대화는 사용자의 Claude가 진행하고 DB엔 구조화 기록만 저장. 구현 함수는 Session·PriceService 주입이라 테스트 가능(`test_mcp_db`). **의사 결정 기록은 `docs/adr/`** (맥락→대안→결정→트레이드오프, 사후 수정 금지)
 - `app/routers/` + `app/templates/` — FastAPI + Jinja2 + HTMX (JS 프론트엔드 없음). `/trades/{id}` 결정 상세(체결·결과·태그 수정), `trades/_fills.html`은 판정 화면과 상세 화면이 함께 씀. `/trades/export.csv` 결정 전체 내보내기. HTTPException·500은 `error.html`로 렌더
 - `app/services/llm/prompts/` — 상담 지침. 화면이 첫 질문("왜 사려고/팔려고 하세요?")을 고정 멘트로 먼저 보여주므로(`consult/_messages.html`) 프롬프트는 그 답부터 받는 전제. 사용자가 한 번에 다 말하면 첫 턴에 기록, 권유·전망 금지, 어긋남은 숫자로 한 번만 짚기
-- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 cron용 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — SQLite 사본(`.db.gz`) 또는 pg_dump(`.sql.gz`) → `data/backups/` 30개 보관, `scripts/restore.sh <백업> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
+- 운영자 로컬 `data/ops/daily.sh` (리포 밖, **커밋하지 않음** — 우리 라이브 운영용이라 사용자 배포판엔 불필요) — 매일 아침 운영 작업 한 번에: 재계산 → 백업 → (ISO 주 첫 실행이면) 주간 회고·`docs/ops-log.md` 스냅샷 행(`data/.weekly-done`로 주당 1회). 라이브는 launchd `com.ggeol.daily`(08:00, 잠든 사이 놓치면 깨어난 뒤 실행, plist 원본 `data/launchd/`, 로그 `data/logs/daily.log`)가 부름 — 2026-12-09 cron에서 전환
+- `scripts/recompute.py` — 화면의 '시세·결과 재계산'과 같은 일을 하는 CLI (보류 건 추적 + 보유 종목 점검 알림 출력). `scripts/backup.sh` — SQLite 사본(`.db.gz`) 또는 pg_dump(`.sql.gz`) → `data/backups/` 30개 보관, `scripts/restore.sh <백업> --yes` — 복원(먼저 현재 상태 백업). `scripts/tune.py` — 유사도 가중치 후보를 백테스트(Brier·추천-비추천 승률 차)로 비교, 반영은 `similarity.WEIGHTS`를 손으로. `sell horizon`은 매도 승패 기준(판 뒤 20거래일 vs 살 때 계획한 기간) 비교
 
 ## 규칙
 - 계산 로직은 DB 없는 순수 함수로 두고 `tests/`에서 단위 테스트
@@ -71,9 +72,10 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - [x] 5단계(신뢰 측정, `ROADMAP.md`): 상담 성적표, 주간 회고, 판정 거스른 이유 기록, 결정 상세 미니 차트
 - [ ] 6단계(데이터): [x] 정리할 결정 화면 · [x] 분할 뒤 계획가 보정 · [x] 홈 태깅 카드(미태깅 5건+, 저장하면 다음 건) · [ ] 증권사 프리셋(실제 파일 필요) · [ ] 과거 실적일 지표(소스 필요)
 - [ ] 7단계(엔진): [x] 임계값 상수화 + `tune.py rules` · [x] 페르소나 데이터로 1차 검증(신호 없음, 기본값 유지) · [x] 매도 기준·확신도·기간·시장 국면 변형 비교(모두 신호 없음, 기본값 유지) · [ ] 실제 데이터 30건 뒤 재검토 · [ ] 임베딩 검색
-- [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [ ] 시세 공급자 교체(대체 공급자 필요)
+- [ ] 8단계(운영): [x] 재계산 실행 기록·/health 신선도 · [x] 복원 스크립트 · [x] LLM 토큰·지연 로그 · [x] 로그 파일 분리(`LOG_FILE`) · [x] 매일 작업 launchd 전환(로컬 `data/ops/daily.sh`) · [ ] 시세 공급자 교체(대체 공급자 필요)
 - [x] 보유 현황·계획 점검 (`/positions`): 손절 이탈·목표 도달·기간 초과·계획 없음 알림
-- [x] 9단계 일부: 홈 태깅 카드 · 상담 다른 날 이어가기 · 모바일 레이아웃 점검(폰 폭 메뉴·버튼·표). 남은 것: 실제 API 키 프롬프트 검증
+- [ ] 9단계(사용성): [x] 홈 태깅 카드 · [x] 상담 다른 날 이어가기 · [x] 모바일 레이아웃 점검 · [x] 야수의 심장 최소 버전 + 리포트 비교 섹션 · [ ] 실제 API 키 프롬프트 검증(유료) · [ ] 분봉 공급자 검토(공급자 필요)
+- [ ] 10단계(로컬 배포판, `docs/adr/0001`~`0003`): [x] MCP 서버 · [x] SQLite 기본·운영 DB(+마이그레이션 경로) · [x] PWA 매니페스트 · [ ] 한 줄 설치 패키징 · [ ] 폰 접속 가이드
 - [x] 런칭 준비: 프롬프트 개정, Dockerfile·compose app 프로필·/health, 에러 화면, 로그인 실패 지연, 기본 비밀값 경고, 첫 사용 안내, README, 결정 CSV 내보내기, 백업 스크립트
 
 ## 알려진 한계
@@ -89,4 +91,4 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 보유 현황의 계획은 지금 열린 lot 중 가장 최근 상담 하나만 보여줌. 같은 종목을 여러 번 상담해 샀으면 이전 계획은 무시됨. 평단가는 전체 lot 기준이라 그 상담의 매수가와 다를 수 있음
 - 백테스트 화면의 '너무 일찍 판 비율'은 청산 후 20거래일 데이터를 쓰므로 그 시점엔 몰랐던 정보가 섞일 수 있음
 - 백테스트는 승패가 확정된 매매만 채점 — 미확정 제외 건수를 화면에 병기하지만, 제외가 많을수록 생존 편향 가능
-- SQLite 운영(ADR-0003): 동시 쓰기는 DB 전체 잠금(WAL로 읽기는 안 막힘). 읽은 뒤 쓰는 트랜잭션은 그 사이 다른 쪽이 커밋하면 바로 SQLITE_BUSY로 실패할 수 있음(1인·cron 아침이라 수용). 금액은 TEXT 저장(Decimal 보존), 시각은 UTC 저장. pgvector 임베딩 설계(EVALUATION.md §7)는 Postgres 전제라 착수 시 새 ADR. 방언 민감 지점은 `tests/test_sqlite.py`, 스키마·트랜잭션은 `tests/test_schema.py`가 고정. 옛 Postgres 운영 데이터는 `investing_pgdata` 볼륨과 `data/backups/ggeol-20261209-184901.sql.gz`에 보존(컨테이너는 중지)
+- SQLite 운영(ADR-0003): 동시 쓰기는 DB 전체 잠금(WAL로 읽기는 안 막힘). 읽은 뒤 쓰는 트랜잭션은 그 사이 다른 쪽이 커밋하면 바로 SQLITE_BUSY로 실패할 수 있음(1인·배치는 아침 한 번이라 수용). 금액은 TEXT 저장(Decimal 보존), 시각은 UTC 저장. pgvector 임베딩 설계(EVALUATION.md §7)는 Postgres 전제라 착수 시 새 ADR. 방언 민감 지점은 `tests/test_sqlite.py`, 스키마·트랜잭션은 `tests/test_schema.py`가 고정. 옛 Postgres 운영 DB는 SQLite와 대조 확인 뒤 컨테이너·볼륨을 삭제(2026-12-09), 마지막 pg_dump `data/backups/ggeol-20261209-184901.sql.gz`만 보존
