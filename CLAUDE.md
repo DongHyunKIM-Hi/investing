@@ -53,7 +53,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 계산 로직은 DB 없는 순수 함수로 두고 `tests/`에서 단위 테스트
 - 실현 수익률은 실제 체결가·수수료 기준, 기간 비교(SPY 대비·낙폭·매도 후 20일)는 `adj_close` 기준
 - 결정 시점 지표는 **전 거래일까지만** 사용 (당일 종가 미반영, 미래 정보 누출 방지). '오늘'은 서버 날짜라 컨테이너는 `TZ=Asia/Seoul`로 띄움 (UTC면 미국 장 마감 뒤에도 그날 종가가 다음 날까지 빠짐)
-- 모델 변경 시 `uv run alembic revision --autogenerate -m "..."` 후 생성된 파일 검토 — 리비전은 SQLite(batch 모드)와 Postgres 양쪽에서 돌아야 한다. 적용은 앱·스크립트 시작 시 자동(SQLite). 시각 컬럼은 `UTCDateTime`, 금액은 `Money`, JSON은 `JSONCol`
+- 모델 변경 시 `uv run alembic revision --autogenerate -m "..."` 후 생성된 파일 검토 — 리비전은 SQLite(batch 모드)와 Postgres 양쪽에서 돌아야 한다. SQLite에서는 `ensure_schema`가 외래 키를 끈 채 돌리고 커밋 전 `foreign_key_check`(batch의 테이블 재생성 DROP이 ON DELETE로 자식 행을 지우지 않게, `test_table_rebuild_keeps_child_rows`). 적용은 앱·스크립트 시작 시 자동(SQLite). 시각 컬럼은 `UTCDateTime`, 금액은 `Money`, JSON은 `JSONCol`
 - 테스트는 기본 SQLite 임시 파일(운영 DB에 못 닿게 conftest가 `DATABASE_URL`부터 바꿈). Postgres로도: `TEST_DATABASE_URL=postgresql+psycopg://ggeol:ggeol@localhost:5432/ggeol_test uv run pytest -q` (CI는 둘 다)
 - 등락 색상은 국내 관례: 상승 빨강(`.up`), 하락 파랑(`.down`)
 - 금액은 `Decimal`(DB는 `Money`: Postgres `Numeric`, SQLite TEXT), 분석은 pandas float

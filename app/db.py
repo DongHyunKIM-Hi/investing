@@ -1,3 +1,5 @@
+import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -8,6 +10,25 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
+LOCK_WAIT = 30  # 초 — 다른 쪽(재계산·MCP 서버)이 쓰는 중이면 이만큼 기다린다
+
+
+def _use_wal(cur: Any) -> None:
+    """WAL로 전환. 새 파일을 WAL로 바꾸는 순간은 배타 잠금이 필요한데 busy timeout을 따르지 않아,
+    웹·MCP 서버가 동시에 처음 뜨면 바로 'database is locked'로 죽는다 (2026-12-09 3프로세스 경합
+    24회 중 15회). 이미 WAL이면 건너뛰고(설정은 파일에 남는다), 아니면 잠금이 풀릴 때까지 재시도.
+    """
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            if cur.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                cur.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
 
 def make_engine(url: str) -> Engine:
     """DATABASE_URL에 맞는 엔진. SQLite(기본, 설치 0)와 Postgres(선택) 둘 다 지원."""
@@ -17,13 +38,13 @@ def make_engine(url: str) -> Engine:
             Path(path).parent.mkdir(parents=True, exist_ok=True)  # 첫 실행에 data/ 가 없어도 되게
         # check_same_thread: FastAPI는 스레드 풀에서 요청을 처리하므로 커넥션이 스레드를 넘나든다
         # timeout: 다른 쪽(cron 재계산·MCP 서버)이 쓰는 중이면 바로 실패하지 않고 30초까지 기다린다
-        eng = create_engine(url, connect_args={"check_same_thread": False, "timeout": 30})
+        eng = create_engine(url, connect_args={"check_same_thread": False, "timeout": LOCK_WAIT})
 
         @event.listens_for(eng, "connect")
         def _sqlite_connect(dbapi: Any, _record: Any) -> None:
             cur = dbapi.cursor()
             cur.execute("PRAGMA foreign_keys=ON")  # ondelete CASCADE/SET NULL이 동작하게
-            cur.execute("PRAGMA journal_mode=WAL")  # cron(recompute)과 웹이 동시에 써도 덜 막히게
+            _use_wal(cur)  # 재계산과 웹이 동시에 써도 읽기는 안 막히게
             cur.close()
             # sqlite3 드라이버의 레거시 트랜잭션 제어를 끄고 BEGIN은 아래에서 직접 낸다.
             # 레거시 모드는 SELECT·DDL·SAVEPOINT 앞에 BEGIN을 안 내서, 마이그레이션 DDL이

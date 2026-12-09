@@ -3,6 +3,7 @@
 import gzip
 import io
 import os
+import shlex
 import sqlite3
 import stat
 from datetime import datetime
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from app import backup as bk
-from app.cli import _interactive, build_parser, ensure_setup, main
+from app.cli import _interactive, build_parser, ensure_setup, main, mcp_command
 from app.config import Settings
 from app.paths import PKG_DIR, REPO_DIR, data_home, is_checkout
 
@@ -147,12 +148,46 @@ def test_backup_then_restore_round_trip(tmp_path: Path):
     conn.commit()
     conn.close()
 
-    safety, restored = bk.restore_from(path, live, out)
-    assert restored == 3 and _count(live) == 3
-    assert safety is not None and safety != path  # 복원 직전 상태(0건)도 백업됐다
+    done = bk.restore_from(path, live, out)
+    assert done.decisions == 3 and _count(live) == 3 and done.set_aside is None
+    assert done.safety is not None and done.safety != path  # 복원 직전 상태(0건)도 백업됐다
     raw = tmp_path / "safety.db"
-    raw.write_bytes(gzip.decompress(safety.read_bytes()))
+    raw.write_bytes(gzip.decompress(done.safety.read_bytes()))
     assert bk.check(raw, "안전 백업") == 0
+
+
+def test_backups_in_the_same_second_do_not_overwrite(tmp_path: Path):
+    live = _make_db(tmp_path / "live.db", 1)
+    at = datetime(2026, 12, 9, 20, 0, 0)
+    first = bk.backup_to(live, tmp_path / "b", now=at)[0]
+    second = bk.backup_to(live, tmp_path / "b", now=at)[0]
+    assert first != second and first.exists() and second.exists()
+
+
+def test_damaged_live_db_is_set_aside_not_blocking_restore(tmp_path: Path):
+    """복원이 가장 필요한 순간(지금 DB 손상)에 안전 백업 실패로 막히지 않는다 — 지우지도 않는다."""
+    src = _make_db(tmp_path / "src.db", 5)
+    live = tmp_path / "ggeol.db"
+    live.write_bytes(b"SQLite format 3\x00" + b"\xff" * 4000)  # 머리만 남은 손상 파일
+    done = bk.restore_from(src, live, tmp_path / "backups")
+    assert (done.decisions, done.safety, _count(live)) == (5, None, 5)
+    assert done.set_aside is not None and done.set_aside.read_bytes().endswith(b"\xff" * 10)
+
+
+def test_restore_from_plain_db_includes_uncheckpointed_wal(tmp_path: Path):
+    """.db 파일을 그대로 복사하면 옆 -wal에만 있는 최근 커밋이 빠진다 — 백업 API로 읽어야 한다."""
+    src = tmp_path / "src.db"
+    writer = sqlite3.connect(src)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("create table decisions (id integer primary key)")
+    writer.executemany("insert into decisions values (?)", [(i,) for i in range(10)])
+    writer.commit()  # 커밋은 -wal에만 있다 (연결이 열려 있어 체크포인트 안 됨)
+    try:
+        done = bk.restore_from(src, tmp_path / "live.db", tmp_path / "backups")
+    finally:
+        writer.close()
+    assert done.decisions == 10 and _count(tmp_path / "live.db") == 10
 
 
 def test_restore_rejects_foreign_file_before_touching_live(tmp_path: Path):
@@ -168,8 +203,8 @@ def test_restore_rejects_foreign_file_before_touching_live(tmp_path: Path):
 def test_restore_into_missing_live_db(tmp_path: Path):
     src = _make_db(tmp_path / "src.db", 4)
     live = tmp_path / "new" / "ggeol.db"
-    safety, n = bk.restore_from(src, live, tmp_path / "backups")
-    assert (safety, n, _count(live)) == (None, 4, 4)
+    done = bk.restore_from(src, live, tmp_path / "backups")
+    assert (done.safety, done.decisions, _count(live)) == (None, 4, 4)
 
 
 def test_prune_keeps_newest(tmp_path: Path):
@@ -202,5 +237,30 @@ def test_restore_without_yes_changes_nothing(tmp_path: Path, capsys: pytest.Capt
 
 def test_info_prints_mcp_command(capsys: pytest.CaptureFixture[str]):
     assert main(["info"]) == 0
-    out = capsys.readouterr().out
-    assert "claude mcp add ggeol --" in out and " mcp" in out
+    line = next(x for x in capsys.readouterr().out.splitlines() if "claude mcp add" in x)
+    cmd = shlex.split(line.split(": ", 1)[1])
+    assert cmd[:4] == ["claude", "mcp", "add", "ggeol"] and cmd[4] == "--"
+    assert Path(cmd[5]).is_file() and cmd[6:] in (["mcp"], ["-m", "app.cli", "mcp"])
+
+
+def test_mcp_command_quotes_paths_with_spaces(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("sys.executable", "/Users/John Doe/.local/ggeol/bin/python")
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    assert shlex.split(mcp_command()) == [
+        "/Users/John Doe/.local/ggeol/bin/python",
+        "-m",
+        "app.cli",
+        "mcp",
+    ]
+
+
+@pytest.mark.parametrize("bad", ["ab${HOME}cd", "it's", "back\\slash", "abc"])
+def test_password_that_env_file_would_alter_is_refused(tmp_path: Path, bad: str):
+    answers = iter([bad, "fine-pass"])
+    ensure_setup(tmp_path, ask=lambda _: next(answers), err=io.StringIO())
+    assert _settings_from(tmp_path / ".env").app_password == "fine-pass"
+
+
+def test_new_data_home_is_private(tmp_path: Path):
+    ensure_setup(tmp_path / "new-home", ask=None, err=io.StringIO())
+    assert stat.S_IMODE((tmp_path / "new-home").stat().st_mode) == 0o700

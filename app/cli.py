@@ -15,8 +15,10 @@ import argparse
 import getpass
 import os
 import secrets
+import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -42,8 +44,8 @@ SESSION_SECRET='{secret}'
 
 
 def _valid_password(p: str) -> bool:
-    # .env의 작은따옴표 값 안에서 ' 와 \ 는 이스케이프로 읽히므로 막는다
-    return 4 <= len(p) and not any(c in p for c in "'\\\n")
+    # .env에서 ' 와 \ 는 이스케이프로, ${...} 는 변수로 풀려 입력한 것과 달라지므로 막는다
+    return 4 <= len(p) and not any(c in p for c in "'\\$\n")
 
 
 def ensure_setup(home: Path, ask: Callable[[str], str] | None, err: TextIO, tries: int = 3) -> bool:
@@ -54,7 +56,8 @@ def ensure_setup(home: Path, ask: Callable[[str], str] | None, err: TextIO, trie
     env = home / ".env"
     if env.exists():
         return False
-    home.mkdir(parents=True, exist_ok=True)
+    # 새로 만드는 데이터 홈은 나만 열람 (DB·백업에 매매 기록이 있다). 이미 있던 폴더는 건드리지 않음
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
     password = ""
     for _ in range(tries if ask is not None else 0):
         assert ask is not None
@@ -62,14 +65,18 @@ def ensure_setup(home: Path, ask: Callable[[str], str] | None, err: TextIO, trie
         if not given or _valid_password(given):
             password = given
             break
-        print("4자 이상, 작은따옴표(')·역슬래시(\\) 없이 정해 주세요.", file=err)
+        print("4자 이상, 작은따옴표(')·역슬래시(\\)·달러($) 없이 정해 주세요.", file=err)
     generated = not password
     password = password or secrets.token_urlsafe(9)
+    # 처음부터 600으로 '없을 때만' 만든다 — 잠깐이라도 남이 읽을 틈이 없고, 웹·MCP 서버가 동시에
+    # 처음 떠도 서로의 비밀번호를 덮지 않는다(늦은 쪽은 이미 있는 파일을 그대로 쓴다)
+    try:
+        fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
     # 윈도 기본 인코딩(cp1252 등)으로는 한글 주석·비밀번호를 못 쓴다 — 읽는 쪽(config)도 UTF-8
-    env.write_text(
-        ENV_TEMPLATE.format(password=password, secret=secrets.token_urlsafe(32)), encoding="utf-8"
-    )
-    os.chmod(env, 0o600)  # 비밀번호가 든 파일 — 나만 읽게
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(ENV_TEMPLATE.format(password=password, secret=secrets.token_urlsafe(32)))
     print(f"처음 실행이라 설정을 만들었어요: {env}", file=err)
     if generated:
         print(f"  로그인 비밀번호: {password}   (바꾸려면 위 파일의 APP_PASSWORD)", file=err)
@@ -166,13 +173,16 @@ def restore(file: Path, yes: bool, out: TextIO | None = None) -> int:
     if not yes:
         print(f"{live} 를 {file} 로 덮어써요 (지금 상태는 먼저 백업). 진행하려면 --yes", file=out)
         return 0
-    safety, n = restore_from(file, live, HOME_DIR / "data" / "backups")
+    done = restore_from(file, live, HOME_DIR / "data" / "backups")
     from app.schema import ensure_schema
 
     ensure_schema()  # 옛 백업이면 그 뒤의 마이그레이션을 적용
-    if safety:
-        print(f"복원 전 상태 백업: {safety}", file=out)
-    print(f"복원 완료: 결정 {n}건. 앱이 켜져 있으면 새로 고침하세요.", file=out)
+    if done.safety:
+        print(f"복원 전 상태 백업: {done.safety}", file=out)
+    if done.set_aside:
+        print(f"지금 DB가 손상돼 백업 대신 옆으로 옮겨 뒀어요: {done.set_aside}", file=out)
+        print("앱이 켜져 있으면 껐다 다시 켜세요.", file=out)
+    print(f"복원 완료: 결정 {done.decisions}건. 앱이 켜져 있으면 새로 고침하세요.", file=out)
     return 0
 
 
@@ -184,7 +194,14 @@ def mcp_command() -> str:
     exe = Path(sys.executable)
     beside = exe.with_name("ggeol.exe" if exe.suffix == ".exe" else "ggeol")
     found = str(beside) if beside.is_file() else shutil.which("ggeol")
-    return f"{found} mcp" if found else f"{sys.executable} -m app.cli mcp"
+    if found:
+        return f"{_quote(found)} mcp"
+    return f"{_quote(sys.executable)} -m app.cli mcp"
+
+
+def _quote(path: str) -> str:
+    """붙여 넣을 명령 안의 경로 — 'C:\\Users\\John Doe\\…' 처럼 공백이 있어도 한 인자로."""
+    return subprocess.list2cmdline([path]) if os.name == "nt" else shlex.quote(path)
 
 
 def info(out: TextIO | None = None) -> int:

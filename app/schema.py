@@ -48,21 +48,40 @@ def ensure_schema(eng: Engine | None = None) -> str:
     if eng.dialect.name != "sqlite":
         return "skipped"
     # 웹·MCP 서버가 동시에 처음 뜰 때 둘 다 '빈 DB'로 보고 만들지 않게 쓰기 잠금부터 잡는다
-    with eng.connect().execution_options(sqlite_begin="IMMEDIATE") as conn, conn.begin():
-        cfg = alembic_config(conn)
-        if not set(inspect(conn).get_table_names()) - {"alembic_version"}:
-            Base.metadata.create_all(conn)
-            command.stamp(cfg, "head")
-            return "created"
-        did = "current"
-        if MigrationContext.configure(conn).get_current_revision() is None:
-            command.stamp(cfg, SQLITE_BASELINE)
-            did = "stamped"
-        head = ScriptDirectory.from_config(cfg).get_current_head()
-        if MigrationContext.configure(conn).get_current_revision() != head:
-            command.upgrade(cfg, "head")
-            did = "upgraded"
-        return did
+    with eng.connect().execution_options(sqlite_begin="IMMEDIATE") as conn:
+        # batch 모드의 테이블 재생성(새 테이블 → 복사 → 옛 테이블 DROP)은 외래 키가 켜져 있으면
+        # DROP이 ON DELETE를 돌려 자식 행(상담 대화·체결 연결·FIFO 매칭)을 지운다. 이 PRAGMA는
+        # 트랜잭션 안에서 무시되므로 BEGIN 전에 드라이버 커넥션에서 직접 끄고,
+        # 끝나면 반드시 다시 켠다.
+        raw = conn.connection.driver_connection
+        assert raw is not None
+        raw.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with conn.begin():
+                did = _migrate(conn)
+                broken = conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+                if broken:  # 예외 → 롤백: 마이그레이션 전 상태 그대로
+                    raise RuntimeError(f"마이그레이션 뒤 외래 키가 어긋남 (롤백함): {broken[:5]}")
+            return did
+        finally:
+            raw.execute("PRAGMA foreign_keys=ON")
+
+
+def _migrate(conn: Connection) -> str:
+    cfg = alembic_config(conn)
+    if not set(inspect(conn).get_table_names()) - {"alembic_version"}:
+        Base.metadata.create_all(conn)
+        command.stamp(cfg, "head")
+        return "created"
+    did = "current"
+    if MigrationContext.configure(conn).get_current_revision() is None:
+        command.stamp(cfg, SQLITE_BASELINE)
+        did = "stamped"
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    if MigrationContext.configure(conn).get_current_revision() != head:
+        command.upgrade(cfg, "head")
+        did = "upgraded"
+    return did
 
 
 def main() -> None:

@@ -13,6 +13,7 @@ import gzip
 import shutil
 import sqlite3
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -59,13 +60,22 @@ def prune(out_dir: Path, keep: int = KEEP) -> None:
         old.unlink()
 
 
+def _free_name(out_dir: Path, stamp: str) -> Path:
+    """같은 초에 두 번 백업해도(예: 백업 직후 복원의 안전 백업) 앞의 파일을 덮지 않게."""
+    out = out_dir / f"ggeol-{stamp}.db.gz"
+    n = 1
+    while out.exists():
+        n += 1
+        out = out_dir / f"ggeol-{stamp}-{n}.db.gz"
+    return out
+
+
 def backup_to(live: Path, out_dir: Path, now: datetime | None = None) -> tuple[Path, int]:
     """live DB → out_dir/ggeol-YYYYmmdd-HHMMSS.db.gz. 검사를 통과한 사본만 남긴다."""
     if not live.exists():
         raise BackupError(f"DB 파일이 없습니다: {live}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    out = out_dir / f"ggeol-{stamp}.db.gz"
+    out = _free_name(out_dir, (now or datetime.now()).strftime("%Y%m%d-%H%M%S"))
     raw = out_dir / f".{out.name}.db.tmp"
     gz = out_dir / f".{out.name}.tmp"
     try:
@@ -81,10 +91,33 @@ def backup_to(live: Path, out_dir: Path, now: datetime | None = None) -> tuple[P
     return out, n
 
 
-def restore_from(backup: Path, live: Path, out_dir: Path) -> tuple[Path | None, int]:
+@dataclass(frozen=True)
+class Restored:
+    decisions: int  # 복원한 결정 건수
+    safety: Path | None = None  # 복원 직전 상태 백업 (live가 정상이었을 때)
+    set_aside: Path | None = None  # 손상돼 백업할 수 없던 live를 옮겨 둔 곳
+
+
+def _set_aside(live: Path) -> Path:
+    """백업조차 안 되는 live(손상·다른 파일)를 지우지 않고 옆으로 옮긴다. -wal·-shm도 같이."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    moved = live.with_name(f"{live.name}.damaged-{stamp}")
+    try:
+        for suffix in ("", "-wal", "-shm"):
+            src = live.with_name(live.name + suffix)
+            if src.exists():
+                src.replace(moved.with_name(moved.name + suffix))
+    except OSError as e:  # 윈도: 앱이 파일을 열고 있으면 옮길 수 없다
+        raise BackupError(
+            f"손상된 DB를 옮기지 못했어요 — 앱(ggeol)을 끄고 다시 해 보세요: {e}"
+        ) from e
+    return moved
+
+
+def restore_from(backup: Path, live: Path, out_dir: Path) -> Restored:
     """백업(.db.gz 또는 .db) → live. 원본을 먼저 풀어 검사하고, 지금 상태를 안전 백업한 뒤 덮어쓴다.
 
-    반환: (안전 백업 파일 — live가 없었으면 None, 복원한 결정 건수)
+    지금 DB가 손상돼 백업이 안 되면 — 복원이 가장 필요한 경우 — 막지 않고 옆으로 옮긴 뒤 복원한다.
     """
     if not backup.is_file():
         raise BackupError(f"백업 파일이 없습니다: {backup}")
@@ -94,9 +127,15 @@ def restore_from(backup: Path, live: Path, out_dir: Path) -> tuple[Path | None, 
             with gzip.open(backup, "rb") as g, raw.open("wb") as f:
                 shutil.copyfileobj(g, f)
         else:
-            shutil.copyfile(backup, raw)
+            # 파일 복사가 아니라 백업 API로 — 원본 옆 -wal에만 있는 최근 커밋까지 가져온다
+            copy(backup, raw)
         n = check(raw, "복원할 백업")
-        safety = backup_to(live, out_dir)[0] if live.exists() else None
+        safety = set_aside = None
+        if live.exists():
+            try:
+                safety = backup_to(live, out_dir)[0]
+            except (BackupError, sqlite3.DatabaseError):
+                set_aside = _set_aside(live)
         live.parent.mkdir(parents=True, exist_ok=True)
         copy(raw, live)
-    return safety, n
+    return Restored(n, safety, set_aside)
