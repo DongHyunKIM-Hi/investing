@@ -1,8 +1,10 @@
 import logging
 import time
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
+from datetime import time as clock_time
 from typing import Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pandas as pd
 import yfinance as yf
@@ -10,7 +12,11 @@ import yfinance as yf
 
 class MarketDataProvider(Protocol):
     def daily_bars(self, ticker: str, start: date, end: date) -> pd.DataFrame:
-        """date 인덱스, 컬럼 close / adj_close / volume. end 포함."""
+        """date 인덱스, 컬럼 close / adj_close / volume. end 포함.
+
+        **종가가 확정된 거래일만** 돌려준다 (장중의 그날 바는 빼고). 캐시는 받은 바를
+        다시 묻지 않으므로 장중 가격이 그날 종가로 굳으면 영영 안 고쳐진다.
+        """
         ...
 
     def next_earnings(self, ticker: str) -> date | None:
@@ -23,6 +29,28 @@ class MarketDataProvider(Protocol):
 
 
 log = logging.getLogger(__name__)
+# 정규장 마감(16:00 ET) 뒤 이만큼 지나야 그날 일봉을 확정으로 본다 (조기 폐장일엔 더 보수적일 뿐)
+SETTLE_AFTER = clock_time(16, 30)
+EST = timezone(timedelta(hours=-5), "EST")
+
+
+def _eastern() -> tzinfo:
+    try:
+        return ZoneInfo("America/New_York")
+    except ZoneInfoNotFoundError:  # tz 데이터가 없는 환경: EST 고정 — 서머타임엔 1시간 더 보수적
+        return EST
+
+
+def settled_through(now: datetime | None = None) -> date:
+    """일봉 종가가 확정된 마지막 날 (미국 동부 기준 — 서버가 어느 시간대에 있든 같다).
+
+    장중에 yfinance는 그날 바를 '지금 가격'으로 준다. 이걸 캐시에 넣으면 그날 종가로 굳는다
+    (2026-12-09 실측: 장중 SPY 바의 거래량이 평소의 1/3).
+    """
+    et = (now or datetime.now(UTC)).astimezone(_eastern())
+    return et.date() if et.time() >= SETTLE_AFTER else et.date() - timedelta(days=1)
+
+
 RETRIES = 3
 RETRY_WAIT = 1.5  # 초. Yahoo는 잠깐 429·연결 끊김이 잦아 한두 번 더 시도하면 대개 된다
 
@@ -40,7 +68,13 @@ def _retry[T](what: str, fn: Callable[[], T]) -> T:
 
 
 class YahooProvider:
+    def __init__(self, clock: Callable[[], datetime] | None = None):
+        self.clock = clock or (lambda: datetime.now(UTC))
+
     def daily_bars(self, ticker: str, start: date, end: date) -> pd.DataFrame:
+        end = min(end, settled_through(self.clock()))  # 장중·마감 직후의 그날 바는 받지 않는다
+        if end < start:
+            return pd.DataFrame(columns=["close", "adj_close", "volume"])
         raw = _retry(
             f"{ticker} 시세",
             lambda: yf.Ticker(ticker).history(
@@ -57,7 +91,8 @@ class YahooProvider:
             }
         )
         df.index = [ts.date() for ts in raw.index]
-        return df.dropna()
+        # end를 줄여도 yfinance가 진행 중인 날을 붙여 줄 수 있어 한 번 더 거른다
+        return df[[d <= end for d in df.index]].dropna()
 
     def next_earnings(self, ticker: str) -> date | None:
         try:
