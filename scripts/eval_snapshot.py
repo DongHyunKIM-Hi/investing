@@ -31,6 +31,8 @@ HEADER = (
     " | 매수 BT Brier | 매수 BT spread | 매도 적중 | 매도 따름 |"
 )
 RULE = "|---|---|---|---|---|---|---|---|---|---|"
+# 스크리너가 고른 종목의 상담 (2026-12-09부터, docs/ops-log.md) — 사람이 고른 상담과 나눠 적는다
+SCREEN = "screen"
 
 
 def _rate(hit: int, n: int) -> str:
@@ -55,6 +57,8 @@ def main(args: list[str]) -> int:
         decisions = db.scalars(select(Decision)).all()
         fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0
     consults = [d for d in decisions if d.source == "consult"]
+    bots = sum(1 for d in consults if (d.context or {}).get("origin") == SCREEN)
+    consult_cell = f"{len(consults)}" + (f"·봇 {bots}" if bots else "")
     judged = [judged_from_decision(d) for d in consults if d.verdict]
     buy_card = build_scorecard(judged, "buy")
     sell_card = build_scorecard(judged, "sell")
@@ -62,7 +66,7 @@ def main(args: list[str]) -> int:
     buy_hit, buy_follow, buy_brier = _card_cells(buy_card)
     sell_hit, sell_follow, _ = _card_cells(sell_card)
     row = (
-        f"| {date.today().isoformat()} | {len(decisions)}({len(consults)}) | {fill_count}"
+        f"| {date.today().isoformat()} | {len(decisions)}({consult_cell}) | {fill_count}"
         f" | {buy_hit} | {buy_follow} | {buy_brier}"
         f" | {_num(bt.brier)} (n={bt.judged}) | {_num(bt.spread, 2)}"
         f" | {sell_hit} | {sell_follow} |"
