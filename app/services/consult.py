@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.books import MINE, ORIGIN_KEY, SCREEN
 from app.models import ConsultMessage, Decision, Fill
 from app.services.beast import BEAST, MODE_KEY, is_beast, plan_error, same_mode
 from app.services.engine.case import case_from_decision
@@ -36,7 +37,7 @@ from app.taxonomy import EMOTIONS, reasons_for
 LOOKBACK = timedelta(days=400)
 
 
-def open_consult(db: Session, ticker: str, side: str) -> Decision | None:
+def open_consult(db: Session, ticker: str, side: str, book: str = MINE) -> Decision | None:
     """아직 판정 전인 같은 종목·방향 상담 중 가장 최근 것. 있으면 새로 만들지 않고 이어간다.
 
     며칠 전에 시작했어도 이어간다 (화면에서 열 때 resume_consult가 오늘 기준으로 맞춘다).
@@ -48,13 +49,14 @@ def open_consult(db: Session, ticker: str, side: str) -> Decision | None:
             Decision.side == side,
             Decision.source == "consult",
             Decision.verdict.is_(None),
+            Decision.book == book,
         )
         .order_by(Decision.decided_on.desc(), Decision.id.desc())
     ).first()
 
 
 def snapshot_context(
-    db: Session, ticker: str, side: str, prices: PriceService, today: date
+    db: Session, ticker: str, side: str, prices: PriceService, today: date, book: str = MINE
 ) -> dict[str, Any]:
     """상담 시작·이어가기 때 찍는 '지금 상황'.
 
@@ -72,7 +74,8 @@ def snapshot_context(
     if earnings := prices.provider.next_earnings(ticker):
         ctx["next_earnings"] = earnings.isoformat()
     if side == "sell":
-        ctx.update(holding_of(db, ticker, ctx.get("last_close"), today, prices.splits(ticker)))
+        splits = prices.splits(ticker)
+        ctx.update(holding_of(db, ticker, ctx.get("last_close"), today, splits, book))
     return ctx
 
 
@@ -91,17 +94,26 @@ def resume_consult(d: Decision, ctx: dict[str, Any], today: date) -> date:
     merged = {**ctx, "started_on": started.isoformat()}
     if is_beast(d.context):  # 새 스냅샷으로 갈아끼워도 야수의 심장 모드는 유지
         merged[MODE_KEY] = BEAST
+    if d.book == SCREEN:  # 장부 표시를 잃으면 봇 거래가 내 거래로 바뀐다
+        merged[ORIGIN_KEY] = SCREEN
     d.context = merged
     d.decided_on = today
     return started
 
 
 def start_consult(
-    db: Session, ticker: str, prices: PriceService, side: str = "buy", beast: bool = False
+    db: Session,
+    ticker: str,
+    prices: PriceService,
+    side: str = "buy",
+    beast: bool = False,
+    book: str = MINE,
 ) -> Decision:
     """티커의 현재 상황을 스냅샷으로 찍고 '고민 중' 결정을 만든다."""
     today = date.today()
-    ctx = snapshot_context(db, ticker, side, prices, today)
+    ctx = snapshot_context(db, ticker, side, prices, today, book)
+    if book == SCREEN:
+        ctx[ORIGIN_KEY] = SCREEN
     if beast and side == "buy":  # 야수의 심장은 매수 진입 상담 전용
         ctx[MODE_KEY] = BEAST
     decision = Decision(
@@ -129,14 +141,20 @@ def _priced(fills: Iterable[Fill], splits: Sequence[Split]) -> list[PricedFill]:
 
 
 def holding_of(
-    db: Session, ticker: str, last_close: float | None, today: date, splits: Sequence[Split]
+    db: Session,
+    ticker: str,
+    last_close: float | None,
+    today: date,
+    splits: Sequence[Split],
+    book: str = MINE,
 ) -> dict[str, Any]:
     """지금 보유 중인 lot 요약 + 그 lot을 살 때 상담에서 남긴 계획 (가장 최근 것). 없으면 {}."""
-    fills = db.scalars(
+    rows = db.scalars(
         select(Fill)
         .where(Fill.ticker == ticker)
         .options(selectinload(Fill.decision))  # 아래에서 체결마다 결정을 본다 — N+1 방지
     ).all()
+    fills = [f for f in rows if f.book == book]
     lots = open_lots(_priced(fills, splits))
     pos = summarize_position(lots, last_close, today)
     if pos is None:
@@ -214,7 +232,12 @@ def sell_plan_of(d: Decision) -> SellPlan:
 
 def judge(db: Session, d: Decision) -> None:
     """같은 쪽(매수/매도) 과거 결정 전체와 비교해 판정하고, 근거를 verdict_detail에 고정한다."""
-    others = db.scalars(select(Decision).where(Decision.side == d.side, Decision.id != d.id)).all()
+    # 같은 장부끼리만: 내 판정은 내 거래와, 봇 판정은 봇 거래와 비교한다 (docs/EVALUATION.md §6)
+    others = db.scalars(
+        select(Decision).where(
+            Decision.side == d.side, Decision.id != d.id, Decision.book == d.book
+        )
+    ).all()
     query = case_from_decision(d)
     # 야수의 심장(1~2일 단타)은 단타끼리만, 일반 매매는 일반끼리만 비교한다
     history = same_mode(query, [case_from_decision(o) for o in others])
@@ -306,10 +329,12 @@ def visible_messages(d: Decision) -> list[dict[str, str]]:
 
 
 def held_tickers(db: Session) -> list[tuple[str, float]]:
-    """지금 보유 중인 종목과 수량 (CSV 체결 기준)."""
-    fills = db.scalars(select(Fill)).all()
+    """지금 내가 보유 중인 종목과 수량 (CSV 체결 기준, 봇의 가상 보유는 뺀다)."""
+    fills = db.scalars(select(Fill).options(selectinload(Fill.decision))).all()
     by_ticker: dict[str, list[Fill]] = {}
     for f in fills:
+        if f.book != MINE:
+            continue
         by_ticker.setdefault(f.ticker, []).append(f)
     prices = PriceService(db)
     held = []

@@ -224,7 +224,10 @@ def patterns(query: Case, history: Iterable[Case], min_n: int = MIN_SAMPLES) -> 
     past = [
         c
         for c in history
-        if c.id != query.id and c.side == query.side and c.resolved_before(query.decided_on)
+        if c.id != query.id
+        and c.side == query.side
+        and c.book == query.book
+        and c.resolved_before(query.decided_on)
     ]
     reasons = BUY_REASONS if query.side == "buy" else SELL_REASONS
     found: list[Pattern] = []

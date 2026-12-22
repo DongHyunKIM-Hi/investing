@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.books import MINE
 from app.models import Decision, Fill
 from app.services.importer.csv_parser import ParsedFill
 from app.services.manual import MANUAL_PREFIX, is_manual
@@ -63,6 +64,7 @@ def import_fills(db: Session, parsed: list[ParsedFill]) -> ImportSummary:
                     Decision.side == side,
                     Decision.decided_on == day,
                     Decision.user_action != "skipped",
+                    Decision.book == MINE,  # 증권사 체결은 언제나 내 거래다
                 )
             ).first()
             or _open_consult(db, ticker, side, day)
@@ -103,6 +105,7 @@ def _manual_match(db: Session, ticker: str, side: str, day: date) -> Decision | 
             Fill.side == side,
             Fill.trade_date == day,
             Fill.dedup_key.like(f"{MANUAL_PREFIX}%"),
+            Decision.book == MINE,  # 봇의 가상 체결을 실제 체결로 갈아치우지 않는다
         )
         .order_by(Decision.id.desc())
     ).first()
@@ -120,6 +123,7 @@ def _open_consult(db: Session, ticker: str, side: str, day: date) -> Decision | 
             Decision.ticker == ticker,
             Decision.side == side,
             Decision.source == "consult",
+            Decision.book == MINE,
             Decision.user_action != "skipped",
             Decision.decided_on.between(
                 day - timedelta(days=CONSULT_LINK_DAYS), day + timedelta(days=1)

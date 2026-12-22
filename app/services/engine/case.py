@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
+from app.books import book_of
 from app.services.outcomes import plan_status
 
 if TYPE_CHECKING:
@@ -43,6 +44,10 @@ class Case:
     side: str = "buy"
     # 상담 판정을 따랐나. 추천→실행, 비추천→보류만 따진다. 그 외(신중·CSV·미정)는 None
     followed: bool | None = None
+
+    @property
+    def book(self) -> str:
+        return book_of(self.context)
 
     def resolved_before(self, day: date) -> bool:
         """day 시점에 이미 승패가 확정돼 있었는가."""

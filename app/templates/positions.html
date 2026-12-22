@@ -5,6 +5,7 @@
   <h2>보유 현황 · 계획 점검</h2>
   <p>들고 있는 종목을 살 때 남긴 목표가·손절가·기간과 대조해요. 손절가를 지나쳤는데 들고 있는 것, 목표가에 왔는데 안 파는 것이 "그때 팔걸"의 시작이에요.</p>
 </hgroup>
+{% with books_path="/positions" %}{% include "_books.html" %}{% endwith %}
 {% if notice %}<p class="flag good">{{ notice }}</p>{% endif %}
 
 {% if watches %}
@@ -17,7 +18,7 @@
     <div><small>점검 필요</small><strong>{{ alerts }}종목</strong></div>
   </div>
   <div style="display:flex;gap:1rem;align-items:center;margin-top:.8rem;flex-wrap:wrap">
-    <form method="post" action="/positions/refresh" style="margin:0"><button class="outline">시세 갱신</button></form>
+    <form method="post" action="/positions/refresh" style="margin:0"><input type="hidden" name="book" value="{{ book }}"><button class="outline">시세 갱신</button></form>
     {% if stale %}<small class="muted">{{ stale|join(", ") }} 시세가 오래됐어요. 갱신하면 어제 종가까지 반영돼요.</small>
     {% else %}<small class="muted">전 거래일 종가 기준이에요. 오늘 장중 가격은 반영 안 해요.</small>{% endif %}
     <small class="muted" style="margin-left:auto">마지막 재계산:
@@ -53,12 +54,16 @@
     {% endif %}
   </p>
   <div class="actions">
+    {% if book == "mine" %}
     <form method="post" action="/consult"><input type="hidden" name="side" value="sell"><input type="hidden" name="ticker" value="{{ w.ticker }}">
       <button class="outline secondary small">매도 상담</button></form>
-    <a href="/trades?ticker={{ w.ticker }}" role="button" class="outline secondary small">매매 기록</a>
+    {% endif %}
+    <a href="/trades?ticker={{ w.ticker }}{{ "&book=" ~ book if book != "mine" }}" role="button" class="outline secondary small">매매 기록</a>
   </div>
 </article>
 {% endfor %}
+{% elif book == "screen" %}
+<p class="muted">봇이 지금 들고 있는 종목이 없어요.</p>
 {% else %}
 <article>
   <p>지금 보유 중인 종목이 없어요. 체결 CSV를 가져오거나, 상담 뒤 체결을 직접 기록하면 여기에 나타나요.</p>

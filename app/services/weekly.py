@@ -5,6 +5,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.books import MINE
 from app.models import Decision
 from app.services.engine.case import case_from_decision
 from app.services.holdings import watches
@@ -18,13 +19,19 @@ def weekly_review(db: Session, prices: PriceService, today: date, days: int = DA
     judged = [
         judged_from_decision(d)
         for d in db.scalars(
-            select(Decision).where(Decision.source == "consult", Decision.verdict.is_not(None))
+            select(Decision).where(
+                Decision.source == "consult",
+                Decision.verdict.is_not(None),
+                Decision.book == MINE,
+            )
         )
     ]
     buys = [
         case_from_decision(d)
         for d in db.scalars(
-            select(Decision).where(Decision.side == "buy", Decision.outcome.is_not(None))
+            select(Decision).where(
+                Decision.side == "buy", Decision.outcome.is_not(None), Decision.book == MINE
+            )
         )
         if (d.outcome or {}).get("status") == "closed"
     ]

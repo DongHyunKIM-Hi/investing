@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from sqlalchemy import func, select  # noqa: E402
 
+from app.books import SCREEN  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.models import Decision, Fill  # noqa: E402
 from app.schema import ensure_schema  # noqa: E402
@@ -31,8 +32,6 @@ HEADER = (
     " | 매수 BT Brier | 매수 BT spread | 매도 적중 | 매도 따름 |"
 )
 RULE = "|---|---|---|---|---|---|---|---|---|---|"
-# 스크리너가 고른 종목의 상담 (2026-12-09부터, docs/ops-log.md) — 사람이 고른 상담과 나눠 적는다
-SCREEN = "screen"
 
 
 def _rate(hit: int, n: int) -> str:
@@ -57,7 +56,8 @@ def main(args: list[str]) -> int:
         decisions = db.scalars(select(Decision)).all()
         fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0
     consults = [d for d in decisions if d.source == "consult"]
-    bots = sum(1 for d in consults if (d.context or {}).get("origin") == SCREEN)
+    # 스크리너가 고른 종목의 상담 (2026-12-09부터) — 사람이 고른 상담과 나눠 적는다
+    bots = sum(1 for d in consults if d.book == SCREEN)
     consult_cell = f"{len(consults)}" + (f"·봇 {bots}" if bots else "")
     judged = [judged_from_decision(d) for d in consults if d.verdict]
     buy_card = build_scorecard(judged, "buy")

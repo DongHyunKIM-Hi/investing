@@ -4,6 +4,7 @@
 """
 
 import logging
+from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import Decimal
@@ -37,7 +38,9 @@ def recompute_tickers(db: Session, tickers: Iterable[str], prices: PriceService)
 
 def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[str]:
     warnings: list[str] = []
-    fills = db.scalars(select(Fill).where(Fill.ticker == ticker)).all()
+    fills = db.scalars(
+        select(Fill).where(Fill.ticker == ticker).options(selectinload(Fill.decision))
+    ).all()
     if not fills:
         return warnings
 
@@ -45,14 +48,19 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
     splits = prices.splits(ticker)
     factor = {f.id: split_factor(f.trade_date, splits) for f in fills}
     adj_qty = {f.id: f.quantity * factor[f.id] for f in fills}
-    fifo = match_fifo(FillIn(f.id, f.side, f.trade_date, f.seq, adj_qty[f.id]) for f in fills)
+    # 장부마다 따로 짝짓는다: 내가 판 주식이 봇이 산 lot을 닫으면 양쪽 손익이 다 틀린다
+    by_book: dict[str, list[FillIn]] = defaultdict(list)
+    for f in fills:
+        by_book[f.book].append(FillIn(f.id, f.side, f.trade_date, f.seq, adj_qty[f.id]))
+    results = [match_fifo(rows) for rows in by_book.values()]
+    matches = [m for r in results for m in r.matches]
     db.execute(delete(LotMatch).where(LotMatch.ticker == ticker))
     db.add_all(
         LotMatch(ticker=ticker, buy_fill_id=m.buy_id, sell_fill_id=m.sell_id, quantity=m.quantity)
-        for m in fifo.matches
+        for m in matches
     )
-    if fifo.unmatched_sells:
-        qty = sum(fifo.unmatched_sells.values(), Decimal(0))
+    if unmatched := [q for r in results for q in r.unmatched_sells.values()]:
+        qty = sum(unmatched, Decimal(0))
         warnings.append(
             f"{ticker}: 매수 기록 없이 매도된 수량 {qty.normalize()}주 (CSV 기간 이전 매수분)"
         )
@@ -61,7 +69,7 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
         f.id: FillLite(f.id, f.trade_date, f.price / factor[f.id], adj_qty[f.id], f.fee)
         for f in fills
     }
-    legs = [Leg(lite[m.buy_id], lite[m.sell_id], m.quantity) for m in fifo.matches]
+    legs = [Leg(lite[m.buy_id], lite[m.sell_id], m.quantity) for m in matches]
 
     start = min(f.trade_date for f in fills) - LOOKBACK
     bars = prices.bars(ticker, start, date.today())

@@ -8,7 +8,7 @@
 import hmac
 from dataclasses import asdict
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.books import MINE
 from app.config import settings
 from app.db import get_db
 from app.models import Decision
@@ -35,6 +36,7 @@ def require_token(authorization: Annotated[str, Header()] = "") -> None:
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)], tags=["read-only"])
 DB = Annotated[Session, Depends(get_db)]
+Book = Literal["mine", "screen"]  # 내 거래 | 봇 가상 거래 (app/books.py)
 
 
 class FillOut(BaseModel):
@@ -68,6 +70,7 @@ class DecisionSummary(BaseModel):
     win_prob: float | None
     user_action: str
     action_note: str | None
+    book: str
 
 
 class DecisionDetail(DecisionSummary):
@@ -88,6 +91,7 @@ def list_decisions(
     side: str | None = Query(None, pattern="^(buy|sell)$"),
     verdict: str | None = None,
     action: str | None = Query(None, pattern="^(executed|skipped|pending)$"),
+    book: Book | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
@@ -100,6 +104,8 @@ def list_decisions(
         q = q.where(Decision.verdict == verdict)
     if action:
         q = q.where(Decision.user_action == action)
+    if book:
+        q = q.where(Decision.book == book)
     return db.scalars(q.limit(limit).offset(offset)).all()
 
 
@@ -112,9 +118,11 @@ def get_decision(db: DB, decision_id: int):
 
 
 @router.get("/scorecard")
-def scorecard(db: DB) -> dict[str, Any]:
+def scorecard(db: DB, book: Book = MINE) -> dict[str, Any]:
     """상담 성적표 — /backtest 상단과 같은 숫자 (당시 판정 고정 채점)."""
-    consults = db.scalars(select(Decision).where(Decision.source == "consult")).all()
+    consults = db.scalars(
+        select(Decision).where(Decision.source == "consult", Decision.book == book)
+    ).all()
     judged = [judged_from_decision(d) for d in consults if d.verdict]
     return jsonable_encoder(
         {side: asdict(build_scorecard(judged, side)) for side in ("buy", "sell")}
@@ -122,10 +130,12 @@ def scorecard(db: DB) -> dict[str, Any]:
 
 
 @router.get("/report")
-def report(db: DB) -> dict[str, Any]:
+def report(db: DB, book: Book = MINE) -> dict[str, Any]:
     """껄껄껄 리포트 — /report 화면과 같은 집계."""
     # /report 화면과 같은 재료 수집 (routers/report.py 참고)
-    rows = db.scalars(select(Decision).where(Decision.outcome.is_not(None))).all()
+    rows = db.scalars(
+        select(Decision).where(Decision.outcome.is_not(None), Decision.book == book)
+    ).all()
     decisions = [d for d in rows if d.outcome]
     skipped = [d for d in decisions if (d.outcome or {}).get("status") == "skipped"]
     traded = [d for d in decisions if (d.outcome or {}).get("status") != "skipped"]
@@ -138,7 +148,7 @@ def report(db: DB) -> dict[str, Any]:
 
 
 @router.get("/positions")
-def positions(db: DB) -> list[dict[str, Any]]:
+def positions(db: DB, book: Book = MINE) -> list[dict[str, Any]]:
     """보유 종목 + 계획 점검 — /positions 화면과 같은 결과 (시세는 캐시만 사용)."""
-    rows = watches(db, PriceService(db), date.today())
+    rows = watches(db, PriceService(db), date.today(), book)
     return jsonable_encoder([{**asdict(w), "urgency": w.urgency} for w in rows])

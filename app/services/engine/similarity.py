@@ -111,10 +111,15 @@ def find_similar(
     weights: Mapping[str, float] = WEIGHTS,
     scales: Mapping[str, float] = CONTEXT_SCALES,
 ) -> list[Match]:
-    """query 시점에 이미 청산돼 승패가 확정된 결정만 비교한다 (미래 정보 누출 방지)."""
+    """query 시점에 이미 청산돼 승패가 확정된 결정만 비교한다 (미래 정보 누출 방지).
+
+    같은 장부끼리만 본다: 내 판정에 봇의 가상 거래가, 봇 판정에 내 거래가 들어가지 않는다.
+    """
     matches: list[Match] = []
     for other in history:
         if other.id == query.id or not other.resolved_before(query.decided_on):
+            continue
+        if other.book != query.book:
             continue
         result = similarity(query, other, weights, scales)
         if result is None or result[0] < min_similarity:

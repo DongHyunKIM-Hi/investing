@@ -9,6 +9,7 @@
   <h2>상담 성적표</h2>
   <p>상담 때 실제로 떴던 판정이 맞았는지, 그리고 내가 그 판정을 따랐는지 봅니다.</p>
 </hgroup>
+{% with books_path="/backtest" %}{% include "_books.html" %}{% endwith %}
 <p class="muted"><small>실행한 건은 실제 체결 결과로, 보류한 건은 '그날 샀다면(팔았다면) 20거래일 뒤'로 채점해요. 적중은 추천·비추천만 따지고, 신중·데이터 부족은 채점하지 않아요.</small></p>
 
 {% for sc in cards %}
