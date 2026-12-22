@@ -58,6 +58,7 @@ Every step feeds the next: the more you consult, the more precisely the app can 
 | **Skipped-trade tracking** | Decide *not* to buy after a consult | Tracks "what if you had bought" at that day's close — holding back gets graded by the same yardstick |
 | **Positions & plan check** | Hold positions | Checks current price against the stop/target/horizon you promised at buy time; flags drift |
 | **CSV import** | Upload broker fill history (CSV/xlsx) | Maps columns, groups same-day fills into decisions, FIFO-matches buys to sells, idempotent on re-upload |
+| **Toss Securities import** | `ggeol toss` (Open API, read-only) | Previews fills with fees and taxes; `--yes` backs up, then saves. Trades already imported from CSV are not counted twice |
 | **Reason tagging** | Tag past trades with "why, back then" | Builds the sample your verdicts draw from; home screen nudges when 5+ are untagged |
 | **Weekly review** | Nothing — Monday cron | Last 7 days: consults, verdict-defying decisions, exits, plan alerts (home card + email script) |
 | **Cleanup screen** | Let consults go stale | Finds stalled consults, "bought" without fills, undecided actions — one screen to tidy them |
@@ -159,6 +160,21 @@ To see the screens with real sample sizes right away, seed the synthetic persona
 1. **Import** — upload your broker's overseas-stock fill history (CSV/xlsx) and map the columns.
 2. **Tag reasons** — attach "why, at the time" to past buys and sells. "Unknown" is fine.
 3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, record what you did; outcomes are tracked with or without a CSV.
+
+## Import fills from Toss Securities (read-only)
+
+Pull your US stock fills without downloading a file. **It never sends orders** — the code refuses every request other
+than listing accounts, listing orders and getting a token. Toss keys have no read-only permission of their own, though,
+so treat the key itself with care.
+
+1. In Toss Securities web trading, open **Settings > Open API**, issue a key, and register only your current public IP
+   under **allowed IPs**. Devices behind the same router share that IP, and you must re-register if it changes.
+2. Run `ggeol toss --setup` in a terminal and enter the key. Input is hidden, and the key is saved to this computer's
+   `.env`, readable only by you. Don't paste it into a chat. Each key has one valid token at a time, so another program using the same key would keep signing this one out — use a key just for this app.
+3. Preview with `ggeol toss`, then save with `ggeol toss --yes`. Limit the period with `--since 2026-01-01`.
+
+Fill dates are US trading days, and a trading day still in progress is left for next time. Toss does not return orders of
+types its Open API doesn't support, such as pre- or post-market closing-price orders. Korean stocks are not covered.
 
 ## Consult from Claude Code (MCP — no server, no API key)
 

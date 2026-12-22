@@ -26,6 +26,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/models.py` — Decision(결정: 이유·감정·context·outcome·판정·`action_note`=판정 거스른 이유), ConsultMessage(상담 대화), Fill(체결), LotMatch(FIFO 매칭), PriceBar/PriceCoverage(시세 캐시), JobRun(재계산 마지막 실행 기록, `services/jobs.py`: 화면 버튼·cron 모두 기록, `/health`의 `recompute_stale`과 보유 현황 '마지막 재계산'에 씀)
 - `app/taxonomy.py` — 이유·감정 고정 어휘. **key는 유사도 매칭 기준이므로 바꾸지 말 것** (label만 수정 가능)
 - `app/services/importer/` — `csv_parser`(CSV·xlsx→ParsedFill, 위쪽 제목 줄 자동 건너뜀), `presets`(증권사별 매핑·헤더 추측), `fifo`, `pipeline`(DB 저장, 같은 날·종목·방향 체결을 Decision 하나로 묶음. 상담 결정과 연결: 같은 날 수동 체결 → 상담일 전후 3일/+1일 순)
+- `app/services/importer/toss.py` — 토스증권 Open API 체결 가져오기 (`ggeol toss [--since] [--yes]`, 기본은 미리보기. 키는 `--setup`이 숨김 입력으로 받아 `.env`에 600으로 저장). **조회 전용**: `ALLOWED`의 (메서드, 경로)만 전송하고 주문은 못 보냄 — 여기에 쓰기 요청을 넣지 말 것. 체결일은 `provider.us_trading_day`(뉴욕 20시에 날이 바뀜), 끝난 거래일만. `plan_import`가 CSV로 넣은 거래(±1일·수량)와 스크리너 봇 가상 체결 종목(`origin=screen`)을 거름
 - `app/services/tagging.py` — 미태깅 결정 조건·건수·다음 카드 (진행 중 상담은 제외). 홈 카드·매매 기록·주간 회고가 같이 씀
 - `app/services/cleanup.py` — 정리할 결정 찾기 (순수 함수): 판정 전에 멈춘 상담(1일+), 샀다는데 체결 없음(3일+), 실행/보류 미정(1일+). `/trades/cleanup` 화면, 매매 기록 머리에 건수 링크
 - `app/services/manual.py` — 상담 뒤 체결 직접 기록(`dedup_key`가 `manual:`로 시작)·삭제. CSV로 같은 날 체결이 들어오면 수동 체결은 CSV로 대체됨
@@ -87,6 +88,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 유사도 가중치·척도(`similarity.py` 상수)와 판정 임계값(`verdict.py` `RECOMMEND_P`·`AGAINST_P`·`AGAINST_MEDIAN`·`PRIOR`)은 직관값 — `scripts/tune.py [buy|sell] [grid|rules]`로 비교해 조정. 페르소나 데모(매수 190건 확정)에서는 가중치·임계값·K·사전분포 어느 변형도 Brier 0.258 안팎, 추천-비추천 승률 차 ±5%로 동전 던지기와 구분 안 됨. 반면 리포트의 집단 통계(이유별 37~54%, 52주 고점 근처 63%, 계획 어김 0%)는 갈리므로, 표본이 적을 때는 유사 Top-K보다 패턴(집단) 쪽이 안정적. 매도는 '이유 중심' 가중치에서 spread +27%지만 추천 3건뿐
 - 매도 판정 기준(판 뒤 20일 안 오르면 잘 판 것)과 매도 점검 임계값(5일 -15% 급락, 익절 +5% 미만)은 직관값. 대안인 '살 때 계획한 기간' 기준은 `tune.py sell horizon`으로 비교했으나 CSV 매도에는 계획이 없어 적용 범위가 1/3이고 승패 일치 74~79%, 표본 부족으로 20일 유지 — 실제 데이터로 `/backtest`·`tune.py sell horizon` 재확인 필요
 - 보류 건은 '그날 종가에 샀다면'으로 계산 (실제로 살 수 있었던 가격과 다를 수 있음)
+- 토스증권 가져오기: 테스트는 가짜 응답(명세 1.2.32), 실제 키로는 2026-12-22에 연결·종목별 순수량까지 확인. Open API가 지원하지 않는 호가 유형(시간외종가 등) 주문은 응답에 없음
 - 직접 기록한 체결은 날짜가 CSV와 같아야 대체됨. 날짜를 틀리게 적으면 CSV 가져오기 때 같은 거래가 두 번 잡힐 수 있음 (상세 화면에서 수동 체결을 지우면 됨)
 - 계획 준수의 손절 판정은 매수일 종가 기준 최대낙폭으로 근사 (3% 여유). 야수의 심장(1~2일 단타)은 장중 손절 터치를 못 보므로 이 근사가 특히 거칢 — 분봉 공급자가 생기면 재검토
 - 보유 현황의 계획은 지금 열린 lot 중 가장 최근 상담 하나만 보여줌. 같은 종목을 여러 번 상담해 샀으면 이전 계획은 무시됨. 평단가는 전체 lot 기준이라 그 상담의 매수가와 다를 수 있음

@@ -51,6 +51,12 @@ def settled_through(now: datetime | None = None) -> date:
     return et.date() if et.time() >= SETTLE_AFTER else et.date() - timedelta(days=1)
 
 
+def us_trading_day(at: datetime) -> date:
+    """그 시각의 체결이 속하는 미국 거래일. 뉴욕 시각 전날 20시(데이마켓)부터 당일 20시까지다."""
+    et = at.astimezone(_eastern())
+    return (et + timedelta(hours=4)).date()
+
+
 RETRIES = 3
 RETRY_WAIT = 1.5  # 초. Yahoo는 잠깐 429·연결 끊김이 잦아 한두 번 더 시도하면 대개 된다
 
