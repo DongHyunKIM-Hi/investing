@@ -19,6 +19,9 @@ REASON_KEYWORDS: dict[str, tuple[str, ...]] = {
         "저렴",
         "반토막",
         "눌림",
+        "급락",
+        "반등",
+        "낙폭",
     ),
     "averaging_down": ("물타", "평단", "단가 낮"),
     "community_tip": (

@@ -10,7 +10,7 @@
   {% endif %}
 </hgroup>
 {% set beast = (d.context or {}).mode == "beast" %}
-{% if beast %}<p class="flag high">🦁 <strong>야수의 심장 모드</strong> — 1~2거래일 단타. 목표가·손절가·기간을 숫자로 적어야만 판정해요. 비교도 과거 단타 전적끼리만 해요.</p>{% endif %}
+{% if beast %}<p class="flag high">🦁 <strong>야수의 심장 모드</strong> — 1~2거래일 단타. 목표가·손절가·기간을 숫자로 적어야만 판정해요. 비교도 내 단타 전적(3일 안에 판 매매 포함)끼리만 해요.</p>{% endif %}
 {% if resumed_from %}<p class="flag good">{{ resumed_from }}에 시작한 상담을 이어가요. 상황 지표는 오늘 기준으로 새로 봤고, 결정일도 오늘로 적혀요.</p>
 {% elif stale %}
 <form method="post" action="/consult/{{ d.id }}/resume" class="flag resume">

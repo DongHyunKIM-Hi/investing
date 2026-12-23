@@ -176,6 +176,7 @@ def holding_of(
             "target_price": float(b.target_price / k) if b.target_price is not None else None,
             "stop_price": float(b.stop_price / k) if b.stop_price is not None else None,
             "horizon_days": b.horizon_days,
+            "mode": BEAST if is_beast(b.context) else None,
         }
     return pos
 
@@ -239,7 +240,7 @@ def judge(db: Session, d: Decision) -> None:
         )
     ).all()
     query = case_from_decision(d)
-    # 야수의 심장(1~2일 단타)은 단타끼리만, 일반 매매는 일반끼리만 비교한다
+    # 야수의 심장(1~2일 단타)은 단타 전적(단타 모드 + 3일 안에 청산한 매수)과만 비교한다
     history = same_mode(query, [case_from_decision(o) for o in others])
 
     matches = find_similar(query, history)

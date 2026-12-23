@@ -15,7 +15,7 @@ from app.books import MINE, as_book
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
-from app.services.beast import BEAST, is_beast, plan_error
+from app.services.beast import BEAST, MAX_HORIZON_DAYS, is_beast, plan_error
 from app.services.chart_data import decision_chart
 from app.services.consult import (
     apply_record,
@@ -165,6 +165,7 @@ def consult_home(
             "review": weekly_review(db, PriceService(db), date.today()),
             "error": error,
             "VERDICTS": VERDICTS,
+            "beast_max_days": MAX_HORIZON_DAYS,
         },
     )
 
@@ -297,6 +298,68 @@ def consult_suggest(
             "suggested_emotion": emotion if emotion != "unknown" else suggested_emotion,
         },
     )
+
+
+@router.post("/consult/beast")
+def beast_quick(
+    request: Request,
+    db: DB,
+    ticker: Annotated[str, Form()],
+    target_price: Annotated[str, Form()] = "",
+    stop_price: Annotated[str, Form()] = "",
+    horizon_days: Annotated[str, Form()] = "1",
+    reason_text: Annotated[str, Form()] = "",
+):
+    """오늘의 단타 한 번에 기록: 상담 시작 → 계획 기록 → 판정까지 한 화면에서.
+
+    하루에 같은 종목을 여러 번 사고팔아도 기록은 그날 첫 매수 전에 한 번이면 된다 — 가져온 그날
+    매수 체결이 모두 이 결정에 붙는다 (importer/pipeline). 이유는 적은 글에서 태그를 추정한다.
+    """
+    symbol = ticker.strip().upper()
+    if not TICKER.match(symbol):
+        return consult_home(request, db, ticker, error="티커 형식이 아닙니다 (예: SOXL)")
+    try:
+        record = RecordInput.model_validate(
+            {
+                "reason_tags": ["unknown"],
+                "emotion": "unknown",
+                "conviction": 3,
+                "target_price": _num(target_price),
+                "stop_price": _num(stop_price),
+                "horizon_days": int(horizon_days) if horizon_days.strip().isdigit() else None,
+                "reason_summary": reason_text,
+            }
+        )
+    except ValidationError as e:
+        return consult_home(
+            request, db, symbol, error=f"입력값을 확인하세요: {e.errors()[0]['msg']}"
+        )
+    if issue := plan_error(record.target_price, record.stop_price, record.horizon_days):
+        return consult_home(request, db, symbol, error=issue)
+    tags, emotion = suggest_tags(reason_text)
+    record = record.model_copy(
+        update={"reason_tags": tags or ["unknown"], "emotion": emotion or "unknown"}
+    )
+    d = open_consult(db, symbol, "buy")
+    if d is not None and not is_beast(d.context):
+        return consult_home(
+            request,
+            db,
+            symbol,
+            error=f"{symbol} 일반 상담이 진행 중이에요. 아래 목록에서 먼저 끝내 주세요.",
+        )
+    try:
+        if d is None:
+            d = start_consult(db, symbol, PriceService(db), "buy", beast=True)
+        else:
+            _resume(db, d)
+    except ValueError as e:
+        db.rollback()
+        return consult_home(request, db, symbol, error=str(e))
+    apply_record(d, record, reason_text)
+    judge(db, d)
+    db.commit()
+    return RedirectResponse(f"/consult/{d.id}", status_code=303)
 
 
 @router.post("/consult/{decision_id}/form", response_class=HTMLResponse)
