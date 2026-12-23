@@ -4,11 +4,14 @@
 목표가에 왔는데 안 파는 것이 "그때 팔걸"의 주된 원인이라 매일 보는 화면에서 바로 짚는다.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
 from app.services.beast import BEAST, overstay_days
+from app.services.engine.verdict import MIN_SAMPLES, Stats
+from app.services.habits import hold_bucket
 
 STOP_NEAR = 0.03  # 손절가 위 3% 안이면 '근접'
 TARGET_NEAR = 0.03  # 목표가 아래 3% 안이면 '근접'
@@ -45,6 +48,26 @@ def _pct(v: float) -> str:
     return f"{v * 100:+.1f}%"
 
 
+def habit_alert(held: int, ret: float | None, profile: Mapping[str, Stats]) -> Alert | None:
+    """손실 중인 종목을 이만큼 들고 있었을 때 과거 내 매수는 어떻게 끝났나 (사실만, 권유 없음).
+
+    표본이 MIN_SAMPLES 이상이고 그 구간의 승률이 절반에 못 미칠 때만 알린다.
+    """
+    if ret is None or ret >= 0:
+        return None
+    bucket = hold_bucket(held)
+    s = profile.get(bucket.key)
+    if s is None or s.n < MIN_SAMPLES or s.win_rate is None or s.win_rate >= 0.5:
+        return None
+    now = f"{held}일째 들고 있고" if held > 0 else "오늘 샀고"
+    typical = f", 보통 {_pct(s.median_return)}" if s.median_return is not None else ""
+    return Alert(
+        "mid",
+        f"{now} 지금 {_pct(ret)}예요. 과거에 {bucket.phrase} 내 매수 {s.n}건 중 "
+        f"수익으로 끝난 건 {s.wins}건({s.win_rate * 100:.0f}%){typical}였어요.",
+    )
+
+
 def check_position(
     ticker: str,
     quantity: float,
@@ -54,7 +77,9 @@ def check_position(
     as_of: date | None,
     plan: dict[str, Any] | None,
     today: date,
+    hold_profile: Mapping[str, Stats] | None = None,
 ) -> Watch:
+    """hold_profile: 보유 기간 구간별 과거 매수 성적 (`habits.hold_profile`). 없으면 계획만 본다."""
     alerts: list[Alert] = []
     held = (today - opened_on).days
     ret = last_close / avg_cost - 1 if last_close and avg_cost else None
@@ -131,6 +156,9 @@ def check_position(
         alerts.append(
             Alert("high", f"평가 손실 {_pct(ret)}. 어디까지 버틸지 정하지 않으면 물리기 쉬워요.")
         )
+    # 계획 알림 뒤에 붙인다: 기존 알림의 순서·수준은 그대로
+    if hold_profile is not None and (habit := habit_alert(held, ret, hold_profile)):
+        alerts.append(habit)
 
     return Watch(
         ticker=ticker,

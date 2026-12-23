@@ -74,8 +74,21 @@ def _leg_pnl(leg: Leg) -> tuple[Decimal, Decimal]:
     return cost, proceeds
 
 
+def _legs_total(legs: list[Leg]) -> tuple[Decimal, Decimal] | None:
+    """매칭된 조각 전체의 (원가, 회수금액). 조각이 없으면 None."""
+    if not legs:
+        return None
+    pairs = [_leg_pnl(leg) for leg in legs]
+    return sum((c for c, _ in pairs), Decimal(0)), sum((p for _, p in pairs), Decimal(0))
+
+
 def _r(x: float | None) -> float | None:
     return None if x is None else round(x, 4)
+
+
+def _usd(x: Decimal | None) -> float | None:
+    """금액(달러)은 센트까지. 분석용 float로 저장한다."""
+    return None if x is None else round(float(x), 2)
 
 
 def buy_outcome(
@@ -91,9 +104,10 @@ def buy_outcome(
     opened_on = min(b.trade_date for b in buys)
 
     status = "open" if closed_qty == 0 else "closed" if closed_qty >= total_qty else "partial"
-    realized = None
-    if legs:
-        cost, proceeds = map(sum, zip(*(_leg_pnl(leg) for leg in legs), strict=True))
+    realized = cost = proceeds = pnl = None
+    if total := _legs_total(legs):
+        cost, proceeds = total
+        pnl = proceeds - cost
         realized = float(proceeds / cost - 1)
 
     last_day = adj.index[-1] if len(adj) else opened_on
@@ -122,6 +136,10 @@ def buy_outcome(
         "max_drawdown": _r(max_drawdown(adj, opened_on, end)),
         "post_exit_20d": _r(forward_return(adj, closed_on)) if closed_on else None,
         "win": realized > 0 if status == "closed" and realized is not None else None,
+        # 금액(달러): 수익률만으로는 '작게 여러 번 벌고 크게 한 번 잃는' 것이 안 보인다
+        "invested": _usd(sum((b.quantity * b.price + b.fee for b in buys), Decimal(0))),
+        "closed_cost": _usd(cost),  # 이미 판 만큼의 원가
+        "realized_pnl": _usd(pnl),
     }
 
 
@@ -129,9 +147,10 @@ def sell_outcome(
     sells: list[FillLite], legs: list[Leg], adj: pd.Series, spy: pd.Series | None = None
 ) -> dict[str, Any]:
     sold_on = max(s.trade_date for s in sells)
-    realized = None
-    if legs:
-        cost, proceeds = map(sum, zip(*(_leg_pnl(leg) for leg in legs), strict=True))
+    realized = cost = proceeds = pnl = None
+    if total := _legs_total(legs):
+        cost, proceeds = total
+        pnl = proceeds - cost
         realized = float(proceeds / cost - 1)
     held_from = min((leg.buy.trade_date for leg in legs), default=None)
     return {
@@ -145,6 +164,9 @@ def sell_outcome(
         # 같은 기간 SPY — '시장이 다 빠진 건지'를 가르는 SPY 조정 매도 기준 변형 비교용 데이터.
         # 판정 기준 자체는 그대로다 (교체는 EVALUATION.md 사전 등록 절차를 따라서만)
         "post_exit_spy_20d": _r(forward_return(spy, sold_on)) if spy is not None else None,
+        # 금액(달러). 짝이 맞은 수량만 센다 (매수 기록 없이 판 수량은 원가를 몰라서 뺀다)
+        "proceeds": _usd(proceeds),
+        "realized_pnl": _usd(pnl),
     }
 
 

@@ -44,6 +44,10 @@ class Case:
     side: str = "buy"
     # 상담 판정을 따랐나. 추천→실행, 비추천→보류만 따진다. 그 외(신중·CSV·미정)는 None
     followed: bool | None = None
+    # 돈·습관 리포트용 (app/services/habits.py, report.py). 유사도·판정은 읽지 않는다
+    pnl: float | None = None  # 청산된 매수의 실현 손익(달러)
+    invested: float | None = None  # 매수 금액(달러, 수수료 포함)
+    entry_kind: str | None = None  # new | add_down(물타기) | add_up(불타기)
 
     @property
     def book(self) -> str:
@@ -86,6 +90,9 @@ def case_from_decision(d: "Decision") -> Case:
         holding_days=o.get("holding_days") if closed else None,
         plan=plan,
         followed=_followed(d),
+        pnl=o.get("realized_pnl") if closed else None,
+        invested=o.get("invested"),
+        entry_kind=o.get("entry_kind"),
     )
 
 

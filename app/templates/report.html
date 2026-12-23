@@ -34,6 +34,56 @@
 {% endif %}
 {% endmacro %}
 
+{% macro money_table(title, groups, empty, note="") %}
+<h4>{{ title }}</h4>
+{% if note %}<p class="muted"><small>{{ note }}</small></p>{% endif %}
+{% if groups %}
+<div class="overflow-auto">
+<table class="striped report-table">
+  <thead><tr><th>구분</th><th>건수</th><th>승률</th><th>중앙값 수익률</th><th>손익 합계</th></tr></thead>
+  <tbody>
+  {% for g in groups %}
+  {% set s = g.stats %}
+  <tr class="{{ 'few' if s.n < MIN_SAMPLES }}">
+    <td>{{ g.label }}{% if s.n < MIN_SAMPLES %} <small class="muted">표본 적음</small>{% endif %}</td>
+    <td>{{ s.n }}</td>
+    <td>
+      <span class="bar"><span style="width: {{ (s.win_rate or 0) * 100 }}%"></span></span>
+      {{ rate(s.wins, s.n) }}
+    </td>
+    <td class="{{ s.median_return|tone }}">{{ s.median_return|pct }}</td>
+    <td class="{{ g.pnl|tone }}"><strong>{{ g.pnl|usd }}</strong></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">{{ empty }}</p>
+{% endif %}
+{% endmacro %}
+
+{% macro money_trades(title, cases) %}
+<h4>{{ title }}</h4>
+<div class="overflow-auto">
+<table class="striped">
+  <thead><tr><th>종목</th><th>산 날</th><th>판 날</th><th>보유일</th><th>수익률</th><th>손익</th></tr></thead>
+  <tbody>
+  {% for c in cases %}
+  <tr>
+    <td><a href="/trades/{{ c.id }}"><strong>{{ c.ticker }}</strong></a></td>
+    <td>{{ c.decided_on }}</td>
+    <td>{{ c.closed_on }}</td>
+    <td>{{ c.holding_days if c.holding_days is not none else "–" }}</td>
+    <td class="{{ c.ret|tone }}">{{ c.ret|pct }}</td>
+    <td class="{{ c.pnl|tone }}"><strong>{{ c.pnl|usd }}</strong></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
 {% block content %}
 {% set o = r.overall %}
 <hgroup>
@@ -66,6 +116,39 @@
   </small></p>
   {% endif %}
 </article>
+
+{% if r.money %}
+{% set m = r.money %}
+<h3>돈으로 본 성적</h3>
+<p class="muted"><small>승률은 '몇 번 이겼나', 여기는 '얼마를 벌고 잃었나'예요. 청산된 매수의 실제 체결가·수수료 기준 실현 손익(달러)이에요.{% if m.n < o.n %}
+  청산된 매수 {{ o.n }}건 중 금액이 기록된 {{ m.n }}건만 셌어요. 매매 기록의 '시세·결과 재계산'을 누르면 나머지도 채워져요.{% endif %}</small></p>
+<article>
+  <div class="metrics">
+    <div><small>실현 손익 합계</small><strong class="{{ m.total|tone }}">{{ m.total|usd }}</strong></div>
+    <div><small>번 돈 (수익 {{ m.winners }}건)</small><strong class="{{ m.gains|tone }}">{{ m.gains|usd }}</strong></div>
+    <div><small>잃은 돈 (손실 {{ m.losers }}건)</small><strong class="{{ m.losses|tone }}">{{ m.losses|usd }}</strong></div>
+    <div><small>수익 1건 평균</small><strong class="{{ m.avg_gain|tone }}">{{ m.avg_gain|usd }}</strong></div>
+    <div><small>손실 1건 평균</small><strong class="{{ m.avg_loss|tone }}">{{ m.avg_loss|usd }}</strong></div>
+    <div><small>손익비</small><strong>{{ "%.2f"|format(m.payoff) if m.payoff is not none else "–" }}</strong></div>
+  </div>
+  {% if m.breakeven_win_rate is not none and m.win_rate is not none %}
+  <p style="margin:.8rem 0 0">수익 1건에 평균 {{ m.avg_gain|usd }}, 손실 1건에 평균 {{ m.avg_loss|usd }}였어요.
+    이 손익비({{ "%.2f"|format(m.payoff) }})에서 손익이 0이 되는 승률은 <strong>{{ "%.0f%%"|format(m.breakeven_win_rate * 100) }}</strong>,
+    내 실제 승률은 <strong>{{ "%.0f%%"|format(m.win_rate * 100) }}</strong>예요.</p>
+  {% endif %}
+  {% if m.worst_share is not none %}
+  <p style="margin:.4rem 0 0"><small>잃은 돈의 <strong>{{ "%.0f%%"|format(m.worst_share * 100) }}</strong>는 가장 크게 잃은 1건({{ m.worst[0].ticker }}, {{ m.worst[0].decided_on }} 매수)에서 나왔어요.</small></p>
+  {% endif %}
+</article>
+{{ money_table("보유 기간별", r.by_hold, "보유 기간을 알 수 있는 청산 매수가 없어요.",
+   note="첫 매수부터 마지막 매도까지의 달력 일수로 나눴어요. 짧은 것부터 순서대로예요.") }}
+{{ money_table("진입 방식별", r.by_entry, "진입 방식이 아직 계산되지 않았어요. 매매 기록의 '시세·결과 재계산'을 누르면 채워져요.",
+   note="살 때 그 종목을 이미 들고 있었는지로 나눴어요. 들고 있던 평단보다 싸게 더 샀으면 물타기, 평단 이상에서 더 샀으면 불타기예요. 같은 날 나눠 산 건 첫 체결로 봐요.") }}
+{{ money_table("매수 금액별", r.by_size, "금액이 기록된 청산 매수가 8건은 있어야 나눠 볼 수 있어요.",
+   note="내 청산 매수 안에서 매수 금액(수수료 포함)이 작은 25%, 큰 25%, 그 사이로 나눴어요.") }}
+{% if m.worst %}{{ money_trades("가장 크게 잃은 매매", m.worst) }}{% endif %}
+{% if m.best %}{{ money_trades("가장 크게 번 매매", m.best) }}{% endif %}
+{% endif %}
 
 <h3>반복되는 실수 Top {{ r.mistakes|length if r.mistakes else 3 }}</h3>
 {% if r.mistakes %}

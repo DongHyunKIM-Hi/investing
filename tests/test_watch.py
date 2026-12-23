@@ -83,3 +83,69 @@ def test_day_trade_held_past_its_plan_is_urgent():
         "SOXL", 10, 50.0, date(2026, 10, 23), 50.0, None, {**plan, "mode": None}, TODAY
     )
     assert levels(normal) == ["mid"] and "보유 기간 1일을 넘겼어요" in texts(normal)
+
+
+# ---- 습관 알림: 이만큼 든 내 매수는 과거에 어떻게 끝났나 ----
+
+
+def profile(n: int, wins: int, median: float | None = -0.18, key: str = "d31") -> dict:
+    from app.services.engine.verdict import Stats
+
+    return {key: Stats(n, wins, wins / n if n else None, None, median)}
+
+
+def test_habit_alert_states_my_history_for_a_losing_long_hold():
+    w = check_position(
+        "IONQ", 10, 50.0, date(2026, 9, 17), 43.85, TODAY, PLAN, TODAY, hold_profile=profile(20, 5)
+    )
+    assert w.alerts[-1].level == "mid"
+    assert w.alerts[-1].text == (
+        "41일째 들고 있고 지금 -12.3%예요. 과거에 31일 넘게 든 내 매수 20건 중 "
+        "수익으로 끝난 건 5건(25%), 보통 -18.0%였어요."
+    )
+    # 사실만 말한다: 하라·말라는 말이 없다
+    assert not any(word in w.alerts[-1].text for word in ("하세요", "파세요", "사세요", "해야"))
+
+
+def test_habit_alert_is_appended_after_existing_alerts():
+    args = ("IONQ", 10, 50.0, OPENED, 38.0, TODAY, PLAN, TODAY)
+    before = check_position(*args)
+    after = check_position(*args, hold_profile=profile(20, 5))
+    assert after.alerts[: len(before.alerts)] == before.alerts
+    assert len(after.alerts) == len(before.alerts) + 1
+    assert after.urgency == before.urgency == 0
+
+
+def test_habit_alert_needs_a_loss_samples_and_a_losing_record():
+    def habit(last: float, prof: dict, opened: date = OPENED) -> list[str]:
+        w = check_position("A", 1, 50.0, opened, last, TODAY, PLAN, TODAY, hold_profile=prof)
+        return [a.text for a in w.alerts if "과거에" in a.text]
+
+    assert habit(45.0, profile(4, 1))  # 손실 중 + 4건 중 1건 수익
+    assert not habit(50.0, profile(4, 1))  # 본전
+    assert not habit(55.0, profile(4, 1))  # 수익 중
+    assert not habit(45.0, profile(2, 0))  # 표본 2건
+    assert not habit(45.0, profile(4, 2))  # 승률 50%는 절반 미만이 아니다
+    assert not habit(45.0, {})  # 그 구간에 끝난 매매가 없음
+    assert not habit(45.0, profile(4, 1), opened=date(2026, 10, 20))  # 8일째: 다른 구간
+    assert habit(45.0, profile(4, 1, key="d4_10"), opened=date(2026, 10, 20))
+
+
+def test_habit_alert_without_price_or_median():
+    no_price = check_position(
+        "A", 1, 50.0, OPENED, None, None, PLAN, TODAY, hold_profile=profile(9, 1)
+    )
+    assert levels(no_price) == ["mid"]  # 기간 초과만 (손익을 모르면 습관 알림 없음)
+    w = check_position(
+        "A", 1, 50.0, OPENED, 45.0, TODAY, PLAN, TODAY, hold_profile=profile(3, 1, median=None)
+    )
+    assert w.alerts[-1].text.endswith("내 매수 3건 중 수익으로 끝난 건 1건(33%)였어요.")
+
+
+def test_habit_alert_on_the_day_of_purchase():
+    w = check_position(
+        "A", 1, 50.0, TODAY, 49.0, TODAY, PLAN, TODAY, hold_profile=profile(5, 1, -0.02, "d0")
+    )
+    assert w.alerts[-1].text.startswith(
+        "오늘 샀고 지금 -2.0%예요. 과거에 산 날 바로 판 내 매수 5건"
+    )

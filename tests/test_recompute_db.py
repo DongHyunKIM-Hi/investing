@@ -72,3 +72,61 @@ def test_track_skipped_records_what_if(db_session: Session):
     assert d.outcome is not None and d.outcome["status"] == "skipped"
     assert d.outcome["fwd_20d"] is not None  # '샀다면' 20거래일 수익률
     assert d.outcome["tracking_done"] is True  # 60거래일 넘게 지난 건
+
+
+def test_recompute_stores_money_and_entry_kind(db_session: Session):
+    """새로 진입 → 물타기 → (다 판 뒤) 다시 새로 진입. 금액은 체결가·수수료(1달러씩) 기준."""
+    import_fills(
+        db_session,
+        [
+            pfill("buy", date(2026, 3, 2), "100", 10, "b1"),
+            pfill("buy", date(2026, 3, 9), "80", 10, "b2"),  # 평단 100 아래 → 물타기
+            pfill("buy", date(2026, 3, 16), "95", 10, "b3"),  # 평단 90 위 → 불타기
+            pfill("sell", date(2026, 4, 1), "110", 30, "s1"),
+            pfill("buy", date(2026, 4, 8), "70", 5, "b4"),  # 다 판 뒤라 새 진입
+        ],
+    )
+    prices = PriceService(db_session, provider=FakeProvider())
+    assert recompute_tickers(db_session, ["ZZZT"], prices) == []
+
+    buys = db_session.scalars(
+        select(Decision).where(Decision.side == "buy").order_by(Decision.decided_on)
+    ).all()
+    outcomes = [d.outcome or {} for d in buys]
+    assert [(o["entry_kind"], o["prior_qty"], o["prior_return"]) for o in outcomes] == [
+        ("new", 0.0, None),
+        ("add_down", 10.0, -0.2),
+        ("add_up", 20.0, 0.0556),
+        ("new", 0.0, None),
+    ]
+    assert [o["invested"] for o in outcomes] == [1001.0, 801.0, 951.0, 351.0]
+    # 매도 수수료 1달러는 세 lot에 수량 비율로 나뉜다
+    assert [o["realized_pnl"] for o in outcomes[:3]] == [98.67, 298.67, 148.67]
+    assert outcomes[3]["realized_pnl"] is None and outcomes[3]["closed_cost"] is None
+    sell = db_session.scalars(select(Decision).where(Decision.side == "sell")).one()
+    assert sell.outcome is not None
+    assert (sell.outcome["proceeds"], sell.outcome["realized_pnl"]) == (3299.0, 546.0)
+
+    first = [dict(d.outcome or {}) for d in buys]
+    assert recompute_tickers(db_session, ["ZZZT"], prices) == []
+    assert [dict(d.outcome or {}) for d in buys] == first  # 다시 돌려도 같은 값
+
+
+def test_entry_kind_is_per_book(db_session: Session):
+    """봇이 들고 있다고 내 첫 매수가 물타기가 되면 안 된다."""
+    from app.books import ORIGIN_KEY, SCREEN
+
+    import_fills(
+        db_session,
+        [
+            pfill("buy", date(2026, 3, 2), "100", 10, "bot"),
+            pfill("buy", date(2026, 3, 9), "80", 10, "mine"),
+        ],
+    )
+    bot, mine = db_session.scalars(select(Decision).order_by(Decision.decided_on)).all()
+    bot.context = {ORIGIN_KEY: SCREEN}
+    db_session.flush()
+
+    recompute_tickers(db_session, ["ZZZT"], PriceService(db_session, provider=FakeProvider()))
+    assert (bot.outcome or {})["entry_kind"] == "new"
+    assert (mine.outcome or {})["entry_kind"] == "new"
