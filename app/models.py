@@ -21,7 +21,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
-from app.books import MINE, ORIGIN_KEY, SCREEN, book_of
+from app.books import MINE, ORIGIN_KEY, PAPER, SCREEN, book_of
 from app.db import Base
 
 # Postgres에선 JSONB(->> 질의·인덱싱), SQLite에선 내장 JSON — 같은 모델이 양쪽에서 돈다
@@ -123,13 +123,14 @@ class Decision(Base):
 
     @hybrid_property
     def book(self) -> str:
-        """내 거래인가 봇의 가상 거래인가 (app/books.py). 쿼리에서도 `Decision.book == MINE`."""
+        """어느 장부인가: 내 거래·가상매매·봇 (app/books.py). 쿼리에서도 `Decision.book == MINE`."""
         return book_of(self.context)
 
     @book.inplace.expression
     @classmethod
     def _book_expression(cls) -> ColumnElement[str]:
-        return case((cls.context[ORIGIN_KEY].as_string() == SCREEN, SCREEN), else_=MINE)
+        origin = cls.context[ORIGIN_KEY].as_string()
+        return case((origin == SCREEN, SCREEN), (origin == PAPER, PAPER), else_=MINE)
 
 
 class ConsultMessage(Base):

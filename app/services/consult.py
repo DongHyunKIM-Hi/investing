@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.books import MINE, ORIGIN_KEY, SCREEN
+from app.books import MINE, ORIGIN_KEY
 from app.models import ConsultMessage, Decision, Fill
 from app.services.beast import BEAST, MODE_KEY, is_beast, plan_error, same_mode
 from app.services.engine.case import case_from_decision
@@ -94,8 +94,8 @@ def resume_consult(d: Decision, ctx: dict[str, Any], today: date) -> date:
     merged = {**ctx, "started_on": started.isoformat()}
     if is_beast(d.context):  # 새 스냅샷으로 갈아끼워도 야수의 심장 모드는 유지
         merged[MODE_KEY] = BEAST
-    if d.book == SCREEN:  # 장부 표시를 잃으면 봇 거래가 내 거래로 바뀐다
-        merged[ORIGIN_KEY] = SCREEN
+    if d.book != MINE:  # 장부 표시를 잃으면 가상 거래가 내 거래로 바뀐다
+        merged[ORIGIN_KEY] = d.book
     d.context = merged
     d.decided_on = today
     return started
@@ -112,8 +112,8 @@ def start_consult(
     """티커의 현재 상황을 스냅샷으로 찍고 '고민 중' 결정을 만든다."""
     today = date.today()
     ctx = snapshot_context(db, ticker, side, prices, today, book)
-    if book == SCREEN:
-        ctx[ORIGIN_KEY] = SCREEN
+    if book != MINE:
+        ctx[ORIGIN_KEY] = book
     if beast and side == "buy":  # 야수의 심장은 매수 진입 상담 전용
         ctx[MODE_KEY] = BEAST
     decision = Decision(
