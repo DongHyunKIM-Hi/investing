@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.books import MINE, SCREEN, as_book, book_of
+from app.books import MINE, PAPER, SCREEN, as_book, book_of
 from app.config import settings
 from app.mcp_server import _positions, _scorecard
 from app.models import Decision, Fill, LotMatch
@@ -92,7 +92,14 @@ def closed(win: bool, day: date) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     ("ctx", "expected"),
-    [(None, MINE), ({}, MINE), ({"origin": None}, MINE), ({"origin": "x"}, MINE), (BOT, SCREEN)],
+    [
+        (None, MINE),
+        ({}, MINE),
+        ({"origin": None}, MINE),
+        ({"origin": "x"}, MINE),
+        (BOT, SCREEN),
+        ({"origin": "paper"}, PAPER),
+    ],
 )
 def test_book_is_the_same_in_python_and_sql(db_session: Session, ctx: Any, expected: str):
     d = add(db_session, MINE, TODAY, context=ctx)
@@ -307,3 +314,31 @@ def test_export_marks_the_book(db_client: TestClient, both: Session):
     lines = db_client.get("/trades/export.csv").text.splitlines()
     assert lines[0].endswith(",book")
     assert {ln.rsplit(",", 1)[1] for ln in lines[1:]} == {MINE, SCREEN}
+
+
+def test_paper_trades_stay_out_of_real_fifo(db_session: Session):
+    """연습 체결이 같은 종목의 실제 체결과 짝지어지지 않는다 (2026-12-23 운영 DB에서 섞였다)."""
+
+    def trade(day: date, side: str, qty: int, price: int, paper: bool) -> Fill:
+        d = Decision(
+            ticker="ZZZT", side=side, source="consult" if paper else "csv", decided_on=day,
+            reason_tags=[], similar_ids=[], user_action="executed",
+            context={"origin": "paper"} if paper else {},
+        )  # fmt: skip
+        f = Fill(
+            decision=d, ticker="ZZZT", side=side, trade_date=day, price=Decimal(price),
+            quantity=Decimal(qty), dedup_key=f"{'manual:' if paper else 'x:'}{day}{side}{qty}",
+        )  # fmt: skip
+        db_session.add_all([d, f])
+        return f
+
+    real_buy = trade(ago(10), "buy", 100, 50, paper=False)
+    paper_buy = trade(ago(8), "buy", 30, 40, paper=True)
+    paper_sell = trade(ago(7), "sell", 30, 44, paper=True)
+    real_sell = trade(ago(5), "sell", 100, 45, paper=False)
+    db_session.flush()
+    assert paper_buy.book == PAPER and real_buy.book == MINE
+    recompute_tickers(db_session, ["ZZZT"], svc(db_session))
+    pairs = {(m.buy_fill_id, m.sell_fill_id) for m in db_session.scalars(select(LotMatch))}
+    assert pairs == {(real_buy.id, real_sell.id), (paper_buy.id, paper_sell.id)}
+    assert db_session.scalar(select(Decision.id).where(Decision.book == PAPER).limit(1))

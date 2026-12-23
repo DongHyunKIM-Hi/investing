@@ -6,7 +6,7 @@ from jinja2 import Undefined
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.books import BOOKS, SCREEN
+from app.books import BOOKS, MINE
 from app.models import Decision
 from app.paths import PKG_DIR
 from app.services.review import override_text
@@ -29,9 +29,9 @@ def tone(value: float | None) -> str:
 
 
 def book_tabs(db: Session, book: str) -> dict[str, Any]:
-    """장부 전환 탭(_books.html)에 넘길 값. 봇 거래가 없는 사용자에게는 탭을 안 보여 준다."""
-    has_screen = db.scalar(select(Decision.id).where(Decision.book == SCREEN).limit(1)) is not None
-    return {"book": book, "show_books": has_screen or book == SCREEN}
+    """장부 전환 탭(_books.html)에 넘길 값. 기록이 있는 장부만, 내 거래뿐이면 탭을 안 보여 준다."""
+    used = set(db.scalars(select(Decision.book).distinct())) | {MINE, book}
+    return {"book": book, "show_books": len(used) > 1, "books_used": used}
 
 
 templates = Jinja2Templates(directory=PKG_DIR / "templates")
