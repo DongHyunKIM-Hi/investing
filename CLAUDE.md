@@ -27,6 +27,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - `app/books.py` — 장부 분리: 내 거래(`mine`)와 스크리너 봇의 가상 거래(`screen`, `context.origin`). `Decision.book`은 파이썬·SQL 양쪽에서 쓰는 hybrid, `Fill.book`은 결정을 따름(결정 없으면 mine). 유사 전적·패턴(`engine/`)·FIFO·보유·상담 이어가기·CSV 가져오기·주간 회고·태깅이 모두 장부별이고 기본은 `mine`. 화면은 `?book=screen` 탭(`_books.html`, 봇 기록이 있을 때만), API는 `book=`. **결정·체결을 새로 읽는 곳은 어느 장부인지 정할 것** (`tests/test_books.py`)
 - `app/taxonomy.py` — 이유·감정 고정 어휘. **key는 유사도 매칭 기준이므로 바꾸지 말 것** (label만 수정 가능)
 - `app/services/importer/` — `csv_parser`(CSV·xlsx→ParsedFill, 위쪽 제목 줄 자동 건너뜀), `presets`(증권사별 매핑·헤더 추측), `fifo`, `pipeline`(DB 저장, 같은 날·종목·방향 체결을 Decision 하나로 묶음. 상담 결정과 연결: 같은 날 수동 체결 → 상담일 전후 3일/+1일 순)
+- `app/services/importer/meritz.py` — 메리츠증권 Open API 체결 가져오기 (`ggeol meritz [--since] [--yes]`, 기본은 미리보기. 키는 `--setup`이 숨김 입력으로 받아 연결 확인 뒤 `.env`에 600으로 저장). **조회 전용**: `ALLOWED`의 (메서드, 경로) 둘만 전송 — 실계좌 키라 여기에 쓰기 요청을 넣지 말 것. 같은 날 순서는 **접수 시각**(체결 시각은 마지막 체결 시각이라 나눠 체결된 매수가 매도 뒤로 밀림). `plan_import`가 CSV로 넣은 거래(±1일·수량)를 거르고 `mine` 장부만 대조
 - `app/services/tagging.py` — 미태깅 결정 조건·건수·다음 카드 (진행 중 상담은 제외). 홈 카드·매매 기록·주간 회고가 같이 씀
 - `app/services/cleanup.py` — 정리할 결정 찾기 (순수 함수): 판정 전에 멈춘 상담(1일+), 샀다는데 체결 없음(3일+), 실행/보류 미정(1일+). `/trades/cleanup` 화면, 매매 기록 머리에 건수 링크
 - `app/services/manual.py` — 상담 뒤 체결 직접 기록(`dedup_key`가 `manual:`로 시작)·삭제. CSV로 같은 날 체결이 들어오면 수동 체결은 CSV로 대체됨
@@ -84,6 +85,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 주식 분할은 계산 시 체결을 지금 기준으로 보정함(`importer/splits.py`, 분할 이력은 `price_coverage.splits`에 캐시). 상담에서 남긴 목표가·손절가는 DB에 상담 당시 값으로 두고, 보유 현황·차트·계획 준수 판정에서 `split_factor(decided_on)`로 나눠 씀(`outcome.plan_factor`). 판정·상세 화면의 계획 숫자는 당시 값 그대로
 - 실적발표일 지표 미구현 (yfinance 과거 실적일 신뢰도 낮음)
 - 증권사 프리셋은 `generic`만 있음 — 토스증권 내보내기 형식은 공개 자료로 확인 못 함. 실제 파일을 받으면 `presets.py`에 추가 (그 전까지는 헤더 추측 + 컬럼 맞추기 화면으로 가져옴)
+- 메리츠증권 가져오기: 수수료가 응답에 없어 `fee=0`(수익률이 수수료만큼 좋게 보임). 테스트는 가짜 응답(명세 2026-12-07판), 실제 키로는 2026-12-23에 전체 이력 1,092건을 받아 모든 매도가 앞선 매수와 짝 맞는 것까지 확인. 끊긴 연결·호출 한도는 재시도
 - 대화형 상담은 가짜 LLM으로만 흐름 검증됨 (실제 API 키로 프롬프트 품질 미검증 — 2026-10-28 기준 `.env`의 키 값이 비어 있음)
 - 유사도 가중치·척도(`similarity.py` 상수)와 판정 임계값(`verdict.py` `RECOMMEND_P`·`AGAINST_P`·`AGAINST_MEDIAN`·`PRIOR`)은 직관값 — `scripts/tune.py [buy|sell] [grid|rules]`로 비교해 조정. 페르소나 데모(매수 190건 확정)에서는 가중치·임계값·K·사전분포 어느 변형도 Brier 0.258 안팎, 추천-비추천 승률 차 ±5%로 동전 던지기와 구분 안 됨. 반면 리포트의 집단 통계(이유별 37~54%, 52주 고점 근처 63%, 계획 어김 0%)는 갈리므로, 표본이 적을 때는 유사 Top-K보다 패턴(집단) 쪽이 안정적. 매도는 '이유 중심' 가중치에서 spread +27%지만 추천 3건뿐
 - 매도 판정 기준(판 뒤 20일 안 오르면 잘 판 것)과 매도 점검 임계값(5일 -15% 급락, 익절 +5% 미만)은 직관값. 대안인 '살 때 계획한 기간' 기준은 `tune.py sell horizon`으로 비교했으나 CSV 매도에는 계획이 없어 적용 범위가 1/3이고 승패 일치 74~79%, 표본 부족으로 20일 유지 — 실제 데이터로 `/backtest`·`tune.py sell horizon` 재확인 필요

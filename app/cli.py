@@ -4,6 +4,8 @@
   ggeol mcp                 Claude Code용 MCP 서버 — 등록: claude mcp add ggeol -- ggeol mcp
   ggeol backup              DB 백업 → <데이터 홈>/data/backups/ (최근 30개 보관)
   ggeol restore FILE --yes  백업으로 되돌리기 (지금 상태를 먼저 백업)
+  ggeol meritz --setup      메리츠증권 키를 화면에 안 보이게 입력받아 .env에 저장
+  ggeol meritz [--yes]      메리츠증권 체결 내역 가져오기 (조회 전용, --yes 없으면 미리보기)
   ggeol info                데이터 위치·MCP 등록 명령 보기
 
 설정(.env)은 app.config가 import될 때 읽히므로, 첫 실행 설정은 그보다 먼저 만든다 — 그래서
@@ -14,6 +16,7 @@ app.config·app.main은 함수 안에서 늦게 import한다. `ggeol mcp`는 표
 import argparse
 import getpass
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -26,6 +29,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import TextIO
 
@@ -205,6 +209,104 @@ def restore(file: Path, yes: bool, out: TextIO | None = None) -> int:
     return 0
 
 
+def save_secrets(env: Path, values: dict[str, str]) -> None:
+    """.env의 해당 줄만 바꾸거나 덧붙인다. 파일은 언제나 나만 읽게(600) 둔다.
+
+    옆에 600으로 새로 쓴 뒤 바꿔치기한다 — 쓰다 멈춰도 원래 설정이 남고, 잠깐도 열려 있지 않다.
+    """
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
+    kept = [ln for ln in lines if ln.split("=", 1)[0].strip() not in values]
+    text = "\n".join([*kept, *(f"{k}={v}" for k, v in values.items())]) + "\n"
+    tmp = env.with_name(f".env.{secrets.token_hex(4)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, env)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def meritz_setup(ask: Callable[[str], str] | None, out: TextIO | None = None) -> int:
+    """메리츠 키를 숨김 입력으로 받아, 조회 한 번으로 되는지 확인한 뒤 저장한다."""
+    from app.services.importer.meritz import MeritzClient, MeritzError
+
+    out = out or sys.stdout
+    if ask is None:  # 터미널이 아니면 입력이 화면·기록에 남을 수 있다
+        raise MeritzError("키는 터미널 창에서 직접 입력해 주세요 (화면에 보이지 않아요).")
+    values = {}
+    for name, label in (("MERITZ_APP_KEY", "App Key"), ("MERITZ_APP_SECRET", "App Secret")):
+        value = ask(f"메리츠 {label} (입력해도 안 보여요): ").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{8,}", value):
+            raise MeritzError(f"{label} 모양이 이상해요. 포털의 복사 버튼으로 다시 넣어 주세요.")
+        values[name] = value
+    MeritzClient(*values.values()).check()
+    env = HOME_DIR / ".env"
+    save_secrets(env, values)
+    print(f"연결 확인 완료. 저장했어요: {env} (나만 읽을 수 있음)", file=out)
+    print("이제 ggeol meritz 로 미리 볼 수 있어요. 조회만 하고 주문은 보내지 않아요.", file=out)
+    return 0
+
+
+PREVIEW_ROWS = 20
+
+
+def meritz(since: date | None, yes: bool, out: TextIO | None = None) -> int:
+    """메리츠 체결 내역 → 미리보기, --yes면 백업 뒤 저장하고 그 종목을 다시 계산한다."""
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.schema import ensure_schema
+    from app.services.importer.meritz import (
+        MeritzClient,
+        completed_through,
+        fetch_orders,
+        plan_import,
+    )
+    from app.services.importer.pipeline import import_fills
+    from app.services.market.prices import PriceService
+    from app.services.recompute import recompute_tickers
+
+    out = out or sys.stdout
+    client = MeritzClient(settings.meritz_app_key, settings.meritz_app_secret)
+    through = completed_through()
+    orders = fetch_orders(client, since, through)
+    ensure_schema()
+    with SessionLocal() as db:
+        plan = plan_import(db, orders.fills)
+        print(
+            f"메리츠 미국 주식 체결 {len(orders.fills)}건 (미국 거래일 {through}까지)"
+            f" · 새 체결 {len(plan.new)}건 · 이미 있음 {plan.already}건",
+            file=out,
+        )
+        for f in plan.new[-PREVIEW_ROWS:]:
+            side = "매수" if f.side == "buy" else "매도"
+            what = f"{f.quantity.normalize():f}주 @ ${f.price.normalize():f}"
+            print(f"  {f.trade_date} {f.ticker} {side} {what}", file=out)
+        if len(plan.new) > PREVIEW_ROWS:
+            print(f"  … 앞의 {len(plan.new) - PREVIEW_ROWS}건 생략", file=out)
+        for label, why in [*plan.held_back, *orders.skipped]:
+            print(f"  제외: {label} — {why}", file=out)
+        if not plan.new:
+            return 0
+        print("수수료는 응답에 없어 0으로 저장돼요 (수익률이 그만큼 좋게 보여요).", file=out)
+        if not yes:
+            print("저장하려면 --yes 를 붙이세요 (아직 아무것도 바꾸지 않았어요).", file=out)
+            return 0
+        if settings.database_url.startswith("sqlite"):
+            backup(out)
+        summary = import_fills(db, plan.new)
+        warnings = recompute_tickers(db, summary.tickers, PriceService(db))
+        db.commit()
+    print(
+        f"저장 완료: 체결 {summary.new_fills}건 · 새 결정 {summary.new_decisions}건"
+        f" · 상담과 연결 {summary.linked_decisions}건",
+        file=out,
+    )
+    for w in warnings:
+        print(f"  ⚠ {w}", file=out)
+    return 0
+
+
 def mcp_command() -> str:
     """Claude Code에 등록할 명령. Claude Code의 PATH가 달라도 되게 절대 경로로.
 
@@ -249,6 +351,10 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("restore", help="백업으로 되돌리기")
     r.add_argument("file", type=Path)
     r.add_argument("--yes", action="store_true")
+    m = sub.add_parser("meritz", help="메리츠증권 체결 내역 가져오기 (조회 전용)")
+    m.add_argument("--since", type=date.fromisoformat, help="YYYY-MM-DD부터 (기본: 전체)")
+    m.add_argument("--yes", action="store_true", help="미리보기 대신 저장")
+    m.add_argument("--setup", action="store_true", help="키 입력·저장 (화면에 안 보임)")
     sub.add_parser("info", help="데이터 위치·MCP 등록 명령")
     return p
 
@@ -267,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     _utf8_when_piped()
     args = build_parser().parse_args(argv)
     from app.backup import BackupError
+    from app.services.importer.meritz import MeritzError
 
     try:
         if args.cmd == "mcp":
@@ -275,10 +382,14 @@ def main(argv: list[str] | None = None) -> int:
             return backup()
         if args.cmd == "restore":
             return restore(args.file, args.yes)
+        if args.cmd == "meritz" and args.setup:
+            return meritz_setup(_ask if _interactive() else None)
+        if args.cmd == "meritz":
+            return meritz(args.since, args.yes)
         if args.cmd == "info":
             return info()
         return serve(args.host, args.port, not args.no_browser)
-    except BackupError as e:
+    except (BackupError, MeritzError) as e:
         print(f"오류: {e}", file=sys.stderr)
         return 1
 

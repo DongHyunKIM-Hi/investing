@@ -58,6 +58,7 @@ Every step feeds the next: the more you consult, the more precisely the app can 
 | **Skipped-trade tracking** | Decide *not* to buy after a consult | Tracks "what if you had bought" at that day's close — holding back gets graded by the same yardstick |
 | **Positions & plan check** | Hold positions | Checks current price against the stop/target/horizon you promised at buy time; flags drift |
 | **CSV import** | Upload broker fill history (CSV/xlsx) | Maps columns, groups same-day fills into decisions, FIFO-matches buys to sells, idempotent on re-upload |
+| **Meritz Securities import** | `ggeol meritz` (Open API, read-only) | Previews US stock fills; `--yes` backs up, then saves. Trades already imported from CSV are not counted twice |
 | **Reason tagging** | Tag past trades with "why, back then" | Builds the sample your verdicts draw from; home screen nudges when 5+ are untagged |
 | **Weekly review** | Nothing — Monday cron | Last 7 days: consults, verdict-defying decisions, exits, plan alerts (home card + email script) |
 | **Cleanup screen** | Let consults go stale | Finds stalled consults, "bought" without fills, undecided actions — one screen to tidy them |
@@ -159,6 +160,21 @@ To see the screens with real sample sizes right away, seed the synthetic persona
 1. **Import** — upload your broker's overseas-stock fill history (CSV/xlsx) and map the columns.
 2. **Tag reasons** — attach "why, at the time" to past buys and sells. "Unknown" is fine.
 3. **Consult** — from your next trade on, consult before buying or selling. After the verdict, record what you did; outcomes are tracked with or without a CSV.
+
+## Import fills from Meritz Securities (read-only)
+
+Pull your US stock fills without downloading a file. **It never sends orders** — the code refuses every request other
+than getting a token and listing overseas order history. Meritz keys, however, have no read-only permission, no IP
+allow-list and no paper account: a leaked key lets anyone place real orders from anywhere, so treat it with care.
+
+1. Issue a key under **신청현황** in the [Meritz Open API portal](https://openapi.imeritz.com).
+2. Run `ggeol meritz --setup` in a terminal and enter the key. Input is hidden; after a test call succeeds the key is
+   saved to this computer's `.env`, readable only by you. Don't paste it into a chat.
+3. Preview with `ggeol meritz`, then save with `ggeol meritz --yes`. Limit the period with `--since 2026-01-01`.
+4. Revoke the key in the portal when you no longer need it. It stops working immediately.
+
+Fill dates are US trading days, and a trading day still in progress is left for next time. Meritz order history has
+**no fees**, so returns look better by the amount of the fees. Korean stocks and non-US markets are not covered.
 
 ## Consult from Claude Code (MCP — no server, no API key)
 

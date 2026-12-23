@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     app_password: str = "change-me"
     session_secret: str = "dev-secret-change-me"
     anthropic_api_key: str = ""
+    # 메리츠증권 Open API (ggeol meritz: 체결 내역 가져오기, 조회 전용). 실계좌 키라 .env에만 둔다
+    meritz_app_key: str = ""
+    meritz_app_secret: str = ""
     api_token: str = ""  # 읽기 전용 /api/v1 의 Bearer 토큰. 비우면 API는 전부 401
     secure_cookies: bool = False  # HTTPS 뒤에 둘 때 True (세션 쿠키에 Secure 플래그)
     consult_model: str = "claude-opus-5-5"
