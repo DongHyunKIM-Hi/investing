@@ -212,6 +212,42 @@ def test_order_follows_placement_not_last_fill_time():
         assert held >= 0
 
 
+def test_order_time_is_korean_time_and_survives_reordering():
+    """접수 시각은 한국 시간이다: 12-12 00:10 KST = 12-11 15:10 UTC = 미국 12-11 거래일의 오전.
+
+    순서를 다시 매길 때(seq)도 따라가야 한다 — '상담이 주문보다 먼저였나'를 이 값으로 가린다.
+    """
+    rows = [
+        row("2", oder_exec_ymdh="2026-12-12 00:10:00"),
+        row("1", oder_exec_ymdh="2026-12-11 23:40:01"),
+    ]
+    got = meritz.parse_orders(rows, THROUGH).fills
+    assert [f.seq for f in got] == [0, 1]
+    assert [f.placed_at for f in got] == [
+        datetime(2026, 12, 11, 14, 40, 1, tzinfo=UTC),
+        datetime(2026, 12, 11, 15, 10, tzinfo=UTC),
+    ]
+    assert all(f.placed_at is not None and f.placed_at.utcoffset() is not None for f in got)
+
+
+@pytest.mark.parametrize(
+    "raw", ["", None, "20261211234001", "2026-12-11", "2026-13-40 99:00:00", "어제"]
+)
+def test_order_time_missing_or_unreadable_is_none_not_a_guess(raw: Any):
+    """접수 시각을 못 읽으면 체결 시각으로 대신하지 않는다.
+
+    체결은 주문보다 늦어서, 그 사이에 적은 상담이 '주문보다 먼저'로 잘못 읽힌다.
+    """
+    got = meritz.parse_orders([row("1", oder_exec_ymdh=raw)], THROUGH).fills
+    assert len(got) == 1
+    assert got[0].placed_at is None
+
+
+def test_csv_rows_have_no_order_time():
+    fill = ParsedFill("ZZZT", "buy", date(2026, 3, 2), 0, Decimal(10), Decimal(1), Decimal(0), "k")
+    assert fill.placed_at is None
+
+
 def test_unreadable_rows_are_reported_not_dropped():
     rows = [
         row("1", ovrs_stck_mrkt_tr_cls_code="02", crcd="HKD", iscd="0700.HK"),

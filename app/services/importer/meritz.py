@@ -10,6 +10,9 @@ ALLOWED에 있는 (메서드, 경로)만 보낸다 — 주문·정정·환전은
 - 다음 페이지 키(tr_cont_key)는 오른쪽 공백까지 그대로 돌려보낸다.
 - 주문일자(oder_date)는 미국 거래일이라 우리 체결일(trade_date)과 같다.
 - 체결 내역에는 수수료가 없다 → fee=0으로 저장된다 (수익률이 수수료만큼 좋게 보임).
+- 접수·체결 시각(oder_exec_ymdh·cntg_ymdh)은 한국 시간이다. 명세에는 시간대가 없지만, 실제 계좌의
+  전체 주문에서 접수 시각을 미국 거래일(동부 20시에 넘어감)로 바꾸면 주문일자와 맞는다
+  (다음 날로 예약된 1건 제외, 2026-12-23 확인).
 - 체결일시(cntg_ymdh)는 마지막 체결 시각이라 순서로 못 쓴다. 나눠 체결된 매수가 그 사이에 낸
   매도보다 뒤로 밀려 '산 적 없이 판' 것이 된다 (실제 계좌에서 확인, 2026-12-23). 순서는 접수 시각.
 """
@@ -19,8 +22,8 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta, timezone
 from datetime import time as clock_time
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -53,6 +56,7 @@ DAY_DONE = clock_time(20, 0)
 KEY_PREFIX = "meritz:"
 US_MARKET = "01"
 ONE_DAY = timedelta(days=1)
+KST = timezone(timedelta(hours=9))  # 증권사 시각의 시간대. 서머타임이 없어 고정 차이로 충분하다
 SIDES = {"1": "sell", "2": "buy"}
 SYMBOL = re.compile(r"^[A-Z]{1,5}(?:[./-][A-Z])?$")
 HINTS = {
@@ -209,6 +213,14 @@ def _number(raw: Any) -> Decimal:
     return value if value.is_finite() else Decimal(0)
 
 
+def placed_at(raw: Any) -> datetime | None:
+    """주문 접수 시각(한국 시간 'YYYY-MM-DD HH:MM:SS') → 시간대 붙은 값. 비었거나 못 읽으면 None."""
+    try:
+        return datetime.strptime(str(raw or "").strip(), "%Y-%m-%d %H:%M:%S").replace(tzinfo=KST)
+    except ValueError:
+        return None
+
+
 def parse_orders(rows: Iterable[Mapping[str, Any]], through: date) -> Orders:
     """주문체결내역 행 → 체결. 주문 1건(정정·취소는 별도 행)이 체결 1건이 된다.
 
@@ -245,14 +257,13 @@ def parse_orders(rows: Iterable[Mapping[str, Any]], through: date) -> Orders:
             out.skipped.append((label, "같은 주문번호가 두 번 옴 — 직접 확인 필요"))
             continue
         seen.add(key)
-        fill = ParsedFill(ticker, side, day, 0, price, qty, Decimal(0), key)
+        fill = ParsedFill(
+            ticker, side, day, 0, price, qty, Decimal(0), key, placed_at(r.get("oder_exec_ymdh"))
+        )
         placed = str(r.get("oder_exec_ymdh") or r.get("cntg_ymdh") or "")
         picked.append((day, placed, int(number), fill))
     picked.sort(key=lambda p: p[:3])
-    out.fills = [
-        ParsedFill(f.ticker, f.side, f.trade_date, i, f.price, f.quantity, f.fee, f.dedup_key)
-        for i, (_, _, _, f) in enumerate(picked)
-    ]
+    out.fills = [replace(f, seq=i) for i, (_, _, _, f) in enumerate(picked)]
     return out
 
 
