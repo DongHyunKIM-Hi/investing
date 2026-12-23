@@ -4,9 +4,35 @@
 <article id="decision-{{ d.id }}">
   <header>
     <strong><a href="/trades/{{ d.id }}">{{ d.decided_on }} · {{ d.ticker }} · {{ "매수" if d.side == "buy" else "매도" }}</a></strong>
-    {% set r = o.realized_return if o.realized_return is not none else o.mark_return %}
-    {% if r is not none %} → <span class="{{ r|tone }}">{{ r|pct }}</span>{% endif %}
+    {% set r = o.get("realized_return") if o.get("realized_return") is not none else o.get("mark_return") %}
+    {% set pnl = o.get("realized_pnl") if o.get("realized_return") is not none else none %}
+    {% if r is not none %} → <span class="{{ r|tone }}">{{ r|pct }}{% if pnl is number %} ({{ pnl|usd }}){% endif %}</span>{% endif %}
+    {# 기억을 돕는 사실만: 얼마나 들고 있었나, 언제 정리했나 #}
+    {% set held = o.get("holding_days") if o.get("holding_days") is number else none %}
+    {% if d.side == "buy" and o.get("status") == "closed" %}
+    {% set closed_on = o.get("closed_on") if o.get("closed_on") is string else "" %}
+    {% if held is not none or closed_on %}
+    <small class="muted">· {% if held == 0 %}당일 청산{% else %}{% if held is not none %}{{ held }}일 보유{% endif %}{% if closed_on %}{{ " · " if held is not none }}{{ closed_on[5:] if closed_on[:4] == d.decided_on.year|string else closed_on }} 청산{% endif %}{% endif %}</small>
+    {% endif %}
+    {% elif d.side == "buy" and o.get("status") in ("open", "partial") %}
+    <small class="muted">· {{ "일부 청산 · " if o.get("status") == "partial" }}보유 중{% if held %} · {{ held }}일째{% endif %}</small>
+    {% elif d.side == "sell" and held is not none %}
+    <small class="muted">· {{ "산 날 바로 매도" if held == 0 else held ~ "일 보유 뒤 매도" }}</small>
+    {% endif %}
   </header>
+  {% set kind = o.get("entry_kind") %}
+  {% if d.side == "buy" and kind in ("add_down", "add_up") %}
+  {% set gap = o.get("prior_return") if o.get("prior_return") is number else none %}
+  {% set down = kind == "add_down" %}
+  {% if gap == 0 %}
+  {# 평단과 똑같은 값에 더 산 것은 위도 아래도 아니다 #}
+  <p class="ctx muted">들고 있던 평단과 같은 값에 더 샀어요</p>
+  {% else %}
+  {# 숫자는 구분과 방향이 맞고 반올림해도 1% 이상일 때만 ("0% 아래"가 되지 않게) #}
+  {% set gap_shown = gap is not none and (gap < 0) == down and (gap|abs * 100)|round >= 1 %}
+  <p class="ctx muted">{{ "물타기" if down else "불타기" }}였어요 — 들고 있던 평단보다 {% if gap_shown %}{{ "%.0f"|format(gap|abs * 100) }}% {% endif %}{{ "아래" if down else "위" }}에서 더 샀어요</p>
+  {% endif %}
+  {% endif %}
   {% if c %}
   <p class="ctx muted">
     <span>직전 5일 <b class="{{ c.ret_5d|tone }}">{{ c.ret_5d|pct }}</b></span>

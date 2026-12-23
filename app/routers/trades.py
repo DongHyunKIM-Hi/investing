@@ -24,7 +24,16 @@ from app.services.jobs import RECOMPUTE, record_run
 from app.services.manual import parse_manual_fill, record_fill, remove_fill
 from app.services.market.prices import PriceService
 from app.services.recompute import recompute_tickers, track_skipped
-from app.services.tagging import count_untagged, next_untagged, untagged_filter
+from app.services.tagging import (
+    IMPACT,
+    ORDERS,
+    QUEUE_PAGE,
+    count_untagged,
+    next_untagged,
+    queue_page,
+    tag_coverage,
+    top_is_first,
+)
 from app.taxonomy import EMOTIONS, reasons_for
 from app.web import book_tabs, templates
 
@@ -265,12 +274,66 @@ def recompute_all(request: Request, db: DB):
     )
 
 
+def _tagging_url(order: str, side: str, ticker: str, after: int | None = None) -> str:
+    """이유 태깅 화면 주소. 기본값인 항목은 빼서 짧게 둔다."""
+    params = {
+        "order": order if order != IMPACT else "",
+        "side": side,
+        "ticker": ticker,
+        "after": str(after) if after is not None else "",
+    }
+    query = urlencode({k: v for k, v in params.items() if v})
+    return f"/trades/tagging?{query}" if query else "/trades/tagging"
+
+
+def _cursor_id(raw: str) -> int | None:
+    """'다음 30건'이 넘기는 결정 id. 숫자가 아니거나 터무니없이 길면 처음부터 보여 준다."""
+    return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else None
+
+
 @router.get("/tagging", response_class=HTMLResponse)
-def tagging(request: Request, db: DB):
-    decisions = db.scalars(
-        select(Decision).where(untagged_filter()).order_by(Decision.decided_on.desc()).limit(30)
-    ).all()
-    return templates.TemplateResponse(request, "trades/tagging.html", {"decisions": decisions})
+def tagging(
+    request: Request,
+    db: DB,
+    order: str = IMPACT,
+    side: str = "",
+    ticker: str = "",
+    after: str = "",
+):
+    """이유가 비어 있는 결정을 30건씩. 기본은 실현 손익이 큰 순, 모르는 값은 기본값으로 본다."""
+    order = order if order in ORDERS else IMPACT
+    side = side if side in SIDES else ""
+    symbol = ticker.strip().upper()
+    after_id = _cursor_id(after.strip())
+    page = queue_page(db, order, side or None, symbol or None, after_id)
+    cov = tag_coverage(db)
+    return templates.TemplateResponse(
+        request,
+        "trades/tagging.html",
+        {
+            "decisions": page.cards,
+            "total": page.total,
+            "rest": page.rest,
+            "tickers": page.tickers,
+            "page_size": QUEUE_PAGE,
+            "cov": cov,
+            # 맨 위 카드들이 진행률의 '손익 큰 몇 건'일 때만 "위에서부터"라고 말한다
+            "top_first": order == IMPACT and top_is_first(page.cards, cov),
+            # 실현 손익이 하나도 없으면(재계산 전 등) 손익 큰 순은 최근 순과 같다 — 그렇게 말한다
+            "has_pnl": page.has_pnl,
+            "any_pnl": page.any_pnl,
+            "order": order,
+            "filter": {"ticker": symbol, "side": side},
+            "filtered": bool(symbol or side),
+            "resumed": after_id is not None,
+            "order_urls": {key: _tagging_url(key, side, symbol) for key in ORDERS},
+            "start_url": _tagging_url(order, side, symbol),
+            "clear_url": _tagging_url(order, "", ""),
+            "buys_url": _tagging_url(IMPACT, "buy", ""),
+            # 쪽 번호가 아니라 마지막 카드 뒤부터: 이 화면에서 태깅한 만큼 줄이 당겨져도 안 건너뛴다
+            "next_url": _tagging_url(order, side, symbol, page.cards[-1].id) if page.rest else "",
+        },
+    )
 
 
 def _decision(db: Session, decision_id: int) -> Decision:
@@ -357,7 +420,7 @@ def save_tags(
     reason_text: Annotated[str, Form()] = "",
     queue: bool = False,
 ):
-    """태그 저장. queue=1(홈 카드)이면 저장 결과 아래에 다음 미태깅 결정 카드를 이어 붙인다."""
+    """태그 저장. queue=1(홈 카드)이면 저장 결과 아래에 다음 미태깅 결정(손익 큰 순)을 붙인다."""
     decision = db.get(Decision, decision_id)
     if decision is None:
         raise HTTPException(404)
@@ -376,6 +439,7 @@ def save_tags(
         {
             "saved": decision,
             "tag_next": next_untagged(db),
+            "tag_cov": tag_coverage(db),
             "untagged": remaining,
             "tag_queue": True,
         },
