@@ -6,7 +6,7 @@ import io
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 import pandas as pd
@@ -39,6 +39,9 @@ class ParsedFill:
     quantity: Decimal
     fee: Decimal
     dedup_key: str
+    # 주문 접수 시각(시간대 포함). 증권사 조회만 채우고 CSV에는 없다. DB에 저장하지 않는다 —
+    # 가져오는 순간 '상담이 주문보다 먼저였나'를 가리는 데만 쓴다 (pipeline)
+    placed_at: datetime | None = None
 
 
 @dataclass
