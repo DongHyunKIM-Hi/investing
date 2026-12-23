@@ -18,12 +18,14 @@ from app.services.tagging import (
     PnlRow,
     count_untagged,
     coverage,
+    has_impact,
     impact_of,
     next_untagged,
     queue_page,
     ranked,
     realized_pnl,
     tag_coverage,
+    top_is_first,
 )
 from app.web import usd
 from tests.test_query_count_db import count_selects
@@ -139,11 +141,46 @@ def test_coverage_of_nothing_has_no_share():
         assert c.share is None and c.share_with_top is None
 
 
+def test_has_impact_needs_a_nonzero_realized_pnl():
+    assert has_impact([row(1), row(2, -0.01)])
+    assert not has_impact([])
+    assert not has_impact([row(1), Row(2, DAY, {"status": "open", "mark_return": 0.4})])
+    assert not has_impact([row(1, 0.0)])  # 모두 0이면 손익 큰 순이 최근 순과 같다
+
+
+@dataclass(frozen=True)
+class Card:
+    side: str
+    outcome: dict[str, Any] | None
+
+
+def closed(pnl: float, side: str = "buy") -> Card:
+    return Card(side, {"status": "closed", "realized_pnl": pnl})
+
+
+def test_top_is_first_only_when_leading_cards_are_the_counted_buys():
+    cov = coverage([PnlRow(p, tagged=False, reasoned=False) for p in (-800.0, 300.0, 50.0)], top=2)
+    assert (cov.top_n, cov.top_add) == (2, pytest.approx(1100.0))
+    buys = [closed(-800.0), closed(300.0), closed(50.0)]
+    assert top_is_first(buys, cov)
+    # 매도가 사이에 끼면 맨 위 2장을 적어도 그 비율에 못 닿는다
+    assert not top_is_first([closed(-900.0, "sell"), *buys], cov)
+    assert not top_is_first([buys[0], closed(300.0, "sell"), buys[1]], cov)
+    # 일부만 청산한 매수는 줄에는 있어도 진행률에는 없다
+    part = Card("buy", {"status": "partial", "realized_pnl": 5000.0})
+    assert not top_is_first([part, *buys], cov)
+    assert not top_is_first(buys[1:], cov)  # 이어 보는 쪽: 맨 위가 그 몇 건이 아니다
+    assert not top_is_first(buys[:1], cov)  # 카드가 모자람
+    assert not top_is_first(buys, Coverage())  # 셀 게 없음
+    assert not top_is_first([Card("buy", None), Card("buy", {})], cov)
+
+
 def test_usd_filter_signs_and_rounds():
     assert usd(1234.4) == "+$1,234"
     assert usd(-1240.5) == "-$1,240"
     assert usd(-49399) == "-$49,399"
-    assert usd(0) == "+$0"
+    assert usd(-1234.5678, 2) == "-$1,234.57"  # 매매 기록·결정 상세가 센트까지 부른다
+    assert usd(0) == "$0" and usd(-0.4) == "$0"  # 반올림해 0이면 부호를 붙이지 않는다
     assert usd(None) == "–"
     assert usd(Undefined()) == "–"  # type: ignore[arg-type]  — outcome에 키가 없을 때
 
@@ -183,6 +220,20 @@ def test_queue_orders_by_impact_and_recent(db_session: Session):
     assert page.tickers == ["GAIN", "LOSS", "OPEN", "SMAL"]
     assert tickers(queue_page(db_session, RECENT).cards) == ["GAIN", "OPEN", "SMAL", "LOSS"]
     assert tickers([d for d in [next_untagged(db_session)] if d]) == ["LOSS"]
+
+
+def test_queue_says_whether_there_is_any_pnl_to_rank_by(db_session: Session):
+    add(db_session, "OPEN", outcome={"status": "open", "mark_return": 0.4})
+    add(db_session, "OLDR", outcome={"status": "closed", "realized_return": 0.1})  # 재계산 전
+    before = queue_page(db_session)
+    assert (before.has_pnl, before.any_pnl) == (False, False)
+    add(db_session, "LOSS", -50.0, side="sell")
+    assert queue_page(db_session).has_pnl
+    only_open = queue_page(db_session, ticker="OPEN")
+    assert (only_open.has_pnl, only_open.any_pnl) == (False, True)
+    assert not queue_page(db_session, side="buy").has_pnl
+    nothing = queue_page(db_session, ticker="NOPE")
+    assert (nothing.has_pnl, nothing.any_pnl) == (False, True)
 
 
 def test_queue_filters_by_side_and_ticker(db_session: Session):

@@ -32,6 +32,7 @@ from app.services.tagging import (
     next_untagged,
     queue_page,
     tag_coverage,
+    top_is_first,
 )
 from app.taxonomy import EMOTIONS, reasons_for
 from app.web import book_tabs, templates
@@ -305,6 +306,7 @@ def tagging(
     symbol = ticker.strip().upper()
     after_id = _cursor_id(after.strip())
     page = queue_page(db, order, side or None, symbol or None, after_id)
+    cov = tag_coverage(db)
     return templates.TemplateResponse(
         request,
         "trades/tagging.html",
@@ -314,7 +316,12 @@ def tagging(
             "rest": page.rest,
             "tickers": page.tickers,
             "page_size": QUEUE_PAGE,
-            "cov": tag_coverage(db),
+            "cov": cov,
+            # 맨 위 카드들이 진행률의 '손익 큰 몇 건'일 때만 "위에서부터"라고 말한다
+            "top_first": order == IMPACT and top_is_first(page.cards, cov),
+            # 실현 손익이 하나도 없으면(재계산 전 등) 손익 큰 순은 최근 순과 같다 — 그렇게 말한다
+            "has_pnl": page.has_pnl,
+            "any_pnl": page.any_pnl,
             "order": order,
             "filter": {"ticker": symbol, "side": side},
             "filtered": bool(symbol or side),

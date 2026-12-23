@@ -22,11 +22,13 @@ def pct(value: float | None, digits: int = 1) -> str:
     return "–" if _missing(value) or value is None else f"{value * 100:+.{digits}f}%"
 
 
-def usd(value: float | None) -> str:
-    """달러 손익: +$1,234 / -$1,234 (센트는 반올림)."""
+def usd(value: float | None, digits: int = 0) -> str:
+    """손익 금액(달러): +$1,234 / -$1,234. 반올림해서 0이면 부호 없이 $0."""
     if _missing(value) or value is None:
         return "–"
-    return f"{'-' if value < 0 else '+'}${abs(value):,.0f}"
+    amount = round(value, digits)
+    sign = "+" if amount > 0 else "-" if amount < 0 else ""
+    return f"{sign}${abs(amount):,.{digits}f}"
 
 
 def tone(value: float | None) -> str:
@@ -43,8 +45,8 @@ def book_tabs(db: Session, book: str) -> dict[str, Any]:
 
 templates = Jinja2Templates(directory=PKG_DIR / "templates")
 templates.env.filters["pct"] = pct
-templates.env.filters["usd"] = usd
 templates.env.filters["tone"] = tone
+templates.env.filters["usd"] = usd
 templates.env.globals.update(
     BUY_REASONS=BUY_REASONS,
     SELL_REASONS=SELL_REASONS,

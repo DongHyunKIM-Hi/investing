@@ -5,15 +5,21 @@
   <p>당시 상황을 힌트로 보여드릴게요. 기억나는 만큼만 고르면 되고, 모르면 그냥 저장하세요.</p>
 </hgroup>
 {% if cov.total %}
-<p>청산한 매수 {{ cov.n }}건의 손익 중 이유가 적힌 매매가 설명하는 비율 <strong>{{ "%.0f"|format(cov.share * 100) }}%</strong>{% if cov.top_n %}
-  · 그중 손익이 큰 {{ cov.top_n }}건만 적어도 <strong>{{ "%.0f"|format(cov.share_with_top * 100) }}%</strong>{% if not (order == "impact" and filter.side == "buy" and not filter.ticker) %} · <a href="{{ buys_url }}">매수만 손익 큰 순으로</a>{% endif %}{% endif %}
-  <br><small class="muted">번 돈과 잃은 돈의 크기를 합쳐서 본 비율이에요.{% if cov.unknown %} '기억 안 남'으로 저장한 {{ cov.unknown }}건은 설명한 것으로 치지 않아요.{% endif %}</small></p>
+{# "위에서부터"는 맨 위 카드들이 정말 그 매수일 때만. 아니면 어떤 매매인지 말하고 그 줄로 가는 길을 준다 #}
+<p>청산한 매수 {{ cov.n }}건의 손익 중 이유가 적힌 매매가 설명하는 비율 <strong>{{ "%.0f"|format(cov.share * 100) }}%</strong>{% if cov.top_add %}
+  · {% if top_first %}위에서부터 {{ cov.top_n }}건만 적어도{% else %}아직 이유가 비어 있는 매수 중 손익이 큰 {{ cov.top_n }}건만 적어도{% endif %} <strong>{{ "%.0f"|format(cov.share_with_top * 100) }}%</strong>{% if not top_first and not (order == "impact" and filter.side == "buy" and not filter.ticker and not resumed) %} · <a href="{{ buys_url }}">매수만 손익 큰 순으로 보기</a>{% endif %}{% endif %}
+  <br><small class="muted">번 돈과 잃은 돈의 크기를 합쳐서 본 비율이에요.{% if filter.side != "buy" %} 매수 기준이라 매도에 적은 이유는 이 비율에 들어가지 않아요.{% endif %}{% if cov.unknown %} '기억 안 남'이거나 이유 없이 저장한 {{ cov.unknown }}건은 설명한 것으로 치지 않아요.{% endif %} 비율은 화면을 새로 열 때 다시 계산돼요.</small></p>
 {% endif %}
 {% if total or filtered %}
 <nav class="actions books" aria-label="순서">
+  {% if has_pnl %}
   <a href="{{ order_urls.impact }}" role="button" class="small {{ "" if order == "impact" else "outline secondary" }}" {% if order == "impact" %}aria-current="page"{% endif %}>손익 큰 순</a>
   <a href="{{ order_urls.recent }}" role="button" class="small {{ "" if order == "recent" else "outline secondary" }}" {% if order == "recent" %}aria-current="page"{% endif %}>최근 순</a>
   <small class="muted">이유가 비어 있는 결정 {{ total }}건{% if order == "impact" %} · 실현 손익(번 돈·잃은 돈)이 큰 매매부터{% endif %}</small>
+  {% else %}
+  {# 줄 세울 실현 손익이 없으면(재계산 전, 보유 중인 매수만 남음) 손익 큰 순은 최근 순과 같다 — 그렇게 말한다 #}
+  <small class="muted">이유가 비어 있는 결정 {{ total }}건{% if total %} · 최근 순 — {{ "여기에는" if any_pnl else "아직" }} 실현 손익이 적힌 매매가 없어요.{% if not any_pnl and not cov.total %} 청산한 매매의 실현 손익은 <a href="/trades">매매 기록</a>의 '시세·결과 재계산' 때 계산돼요.{% endif %}{% endif %}</small>
+  {% endif %}
 </nav>
 <form method="get" action="/trades/tagging" class="filters">
   {% if order != "impact" %}<input type="hidden" name="order" value="{{ order }}">{% endif %}

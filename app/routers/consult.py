@@ -37,7 +37,7 @@ from app.services.llm.keywords import suggest_tags
 from app.services.market.prices import PriceService
 from app.services.recompute import track_skipped
 from app.services.scorecard import ACTIONS, build_scorecard, judged_from_decision
-from app.services.tagging import count_untagged, next_untagged, tag_coverage
+from app.services.tagging import count_untagged, impact_of, next_untagged, tag_coverage
 from app.services.weekly import weekly_review
 from app.web import book_tabs, templates
 
@@ -157,7 +157,8 @@ def consult_home(
             "recent": recent,
             "fill_count": fill_count,
             "untagged": untagged,
-            "tag_next": tag_next,  # 실현 손익이 큰 매매부터
+            "tag_next": tag_next,  # 실현 손익이 큰 매매부터 (손익이 아직 없으면 최근 것)
+            "tag_by_pnl": tag_next is not None and impact_of(tag_next.outcome) > 0,
             "tag_cov": tag_coverage(db) if tag_next else None,
             "tag_queue": True,
             "llm_enabled": _llm() is not None,

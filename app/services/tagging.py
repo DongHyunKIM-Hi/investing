@@ -8,7 +8,7 @@
 """
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, NamedTuple
@@ -39,6 +39,15 @@ def impact_of(outcome: Mapping[str, Any] | None) -> float:
     """그 매매가 손익에 미친 크기: 번 돈이든 잃은 돈이든 절댓값. 청산 전이면 0."""
     pnl = realized_pnl(outcome)
     return abs(pnl) if pnl is not None else 0.0
+
+
+def has_impact(rows: Iterable[Any]) -> bool:
+    """손익 큰 순으로 세울 거리가 있나. 실현 손익이 하나도 없으면 그 순서는 최근 순과 똑같다.
+
+    재계산 전(키가 아직 없음)이나 보유 중인 매수만 남았을 때 화면이 '손익 큰 순'이라고 말하지 않게
+    하는 데 쓴다. 행은 outcome만 있으면 된다.
+    """
+    return any(impact_of(row.outcome) > 0 for row in rows)
 
 
 def order_key(
@@ -80,7 +89,8 @@ class Coverage:
 
     n: int = 0  # 청산한 매수 (실현 손익이 계산된 것)
     reasoned: int = 0  # 그중 이유가 적힌 수
-    unknown: int = 0  # '기억 안 남'으로 저장한 수 — 설명한 것으로 치지 않는다
+    # '기억 안 남'만 고르거나 이유 없이 저장한 수 — 설명한 것으로 치지 않는다
+    unknown: int = 0
     total: float = 0.0
     explained: float = 0.0
     top_n: int = 0  # 아직 이유가 비어 있는 것 중 손익이 큰 몇 건 (최대 TOP_N)
@@ -115,6 +125,20 @@ def coverage(rows: Iterable[PnlRow], top: int = TOP_N) -> Coverage:
     )
 
 
+def top_is_first(cards: Sequence[Any], cov: Coverage) -> bool:
+    """화면 맨 위 cov.top_n장이 진행률의 '손익이 큰 몇 건'과 같은 매매인가.
+
+    진행률은 청산한 매수만 세는데 줄에는 매도와 일부만 청산한 매수도 섞여 있다. 맨 위 카드들이
+    정말 그 몇 건일 때만 "위에서부터 N건만 적어도"라고 말할 수 있다. 행은 side·outcome만 본다.
+    """
+    lead = cards[: cov.top_n]
+    if not cov.top_add or len(lead) < cov.top_n:
+        return False
+    if any(d.side != "buy" or (d.outcome or {}).get("status") != "closed" for d in lead):
+        return False
+    return math.isclose(sum(impact_of(d.outcome) for d in lead), cov.top_add, rel_tol=1e-9)
+
+
 def untagged_filter() -> ColumnElement[bool]:
     return (
         Decision.tagged_at.is_(None)
@@ -147,6 +171,8 @@ class QueuePage:
     total: int  # 필터에 맞는 미태깅 결정 수
     rest: int  # 이 화면 뒤로 남은 수
     tickers: list[str]  # 미태깅 결정이 있는 종목 (필터 선택지)
+    has_pnl: bool = False  # 필터에 맞는 결정 중 실현 손익이 있는 게 있나 (없으면 최근 순과 같다)
+    any_pnl: bool = False  # 필터와 상관없이 줄 전체에서
 
 
 def queue_page(
@@ -171,6 +197,8 @@ def queue_page(
         total=len(picked),
         rest=max(len(line) - size, 0),
         tickers=sorted({d.ticker for d in rows}),
+        has_pnl=has_impact(picked),
+        any_pnl=has_impact(rows),
     )
 
 

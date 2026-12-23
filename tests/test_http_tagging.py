@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -43,6 +44,15 @@ def cards(html: str) -> list[str]:
 def card_of(html: str, d: Decision) -> str:
     start = html.index(f'<article id="decision-{d.id}">')
     return html[start : html.index("</article>", start)]
+
+
+def head_of(html: str, d: Decision) -> str:
+    """카드에서 폼 앞부분 (폼의 이유 목록에도 '물타기' 같은 낱말이 있어서)."""
+    return card_of(html, d).split("<form", 1)[0]
+
+
+def body(html: str) -> str:
+    return html.split("<main", 1)[1]
 
 
 @pytest.fixture
@@ -172,10 +182,43 @@ def test_coverage_line_shows_explained_share_and_top_untagged(page, db_session: 
     add(db_session, "TINY", 100.0)
     html = page()
     assert "청산한 매수 3건의 손익 중 이유가 적힌 매매가 설명하는 비율 <strong>60%</strong>" in html
-    assert "그중 손익이 큰 2건만 적어도 <strong>100%</strong>" in html
-    assert f'href="{URL}?side=buy"' in html  # 매수만 손익 큰 순으로
+    # 맨 위 두 장이 바로 그 매수라서 "위에서부터"라고 말할 수 있다
+    assert cards(html) == ["WAIT", "TINY"]
+    assert "위에서부터 2건만 적어도 <strong>100%</strong>" in html
+    assert "매수만 손익 큰 순으로" not in html
     assert "기억 안 남" not in html.split("<form", 1)[0]
-    assert "매수만 손익 큰 순으로" not in page(f"{URL}?side=buy")
+    assert "비율은 화면을 새로 열 때 다시 계산돼요" in html
+
+
+def test_coverage_promise_is_tied_to_the_view_that_delivers_it(page, db_session: Session):
+    add(db_session, "SOLD", -900.0, side="sell")  # 매도가 줄 맨 위에 선다 — 비율에는 안 들어간다
+    add(db_session, "WAIT", -300.0)
+    add(db_session, "TINY", 100.0)
+    mixed = page()
+    assert cards(mixed) == ["SOLD", "WAIT", "TINY"]
+    promise = "아직 이유가 비어 있는 매수 중 손익이 큰 2건만 적어도 <strong>100%</strong>"
+    assert promise in mixed
+    assert "위에서부터" not in body(mixed) and "그중" not in body(mixed)
+    assert f'<a href="{URL}?side=buy">매수만 손익 큰 순으로 보기</a>' in mixed
+    assert "매수 기준이라 매도에 적은 이유는 이 비율에 들어가지 않아요" in mixed
+    buys = page(f"{URL}?side=buy")
+    assert cards(buys) == ["WAIT", "TINY"]
+    assert "위에서부터 2건만 적어도 <strong>100%</strong>" in buys
+    assert "매수만 손익 큰 순으로" not in buys and "매도에 적은 이유" not in buys
+    # 최근 순으로 보면 맨 위 두 장이 그 매수라는 보장이 없다
+    recent = page(f"{URL}?side=buy&order=recent")
+    assert promise in recent and "위에서부터" not in body(recent)
+    assert "매수만 손익 큰 순으로 보기" in recent
+
+
+def test_coverage_promise_on_a_later_page_points_back(page, db_session: Session):
+    buys = [add(db_session, f"B{i:02d}", float(1000 - i)) for i in range(33)]
+    first = page(f"{URL}?side=buy")
+    assert "위에서부터 10건만 적어도" in first
+    later = page(f"{URL}?side=buy&after={buys[29].id}")
+    assert cards(later) == ["B30", "B31", "B32"]
+    assert "아직 이유가 비어 있는 매수 중 손익이 큰 10건만 적어도" in later
+    assert "위에서부터" not in body(later)
 
 
 def test_coverage_line_mentions_trades_saved_as_unknown(
@@ -186,8 +229,15 @@ def test_coverage_line_mentions_trades_saved_as_unknown(
     db_client.post(f"/trades/{big.id}/tags", data={})  # 아무것도 안 고르고 저장 = 기억 안 남
     html = page()
     assert "비율 <strong>0%</strong>" in html
-    assert "'기억 안 남'으로 저장한 1건은 설명한 것으로 치지 않아요" in html
-    assert "그중 손익이 큰 1건만 적어도 <strong>10%</strong>" in html
+    assert "'기억 안 남'이거나 이유 없이 저장한 1건은 설명한 것으로 치지 않아요" in html
+    assert "위에서부터 1건만 적어도 <strong>10%</strong>" in html
+    # 어휘에 없는 값만 보내면 이유가 빈 채로 저장된다 — 그것도 같은 문장에 들어간다
+    wait = db_session.scalars(select(Decision).where(Decision.ticker == "WAIT")).one()
+    db_client.post(f"/trades/{wait.id}/tags", data={"reasons": "nope"})
+    assert wait.reason_tags == []
+    html = page()
+    assert "'기억 안 남'이거나 이유 없이 저장한 2건은 설명한 것으로 치지 않아요" in html
+    assert "건만 적어도" not in html  # 줄에 남은 매수가 없다
 
 
 def test_no_coverage_line_before_pnl_is_computed(page, db_session: Session):
@@ -195,7 +245,30 @@ def test_no_coverage_line_before_pnl_is_computed(page, db_session: Session):
     add(db_session, "NONE")
     html = page()
     assert cards(html) == ["NONE", "OLDR"]  # 손익을 모르면 최근 순
-    assert "설명하는 비율" not in html and "$" not in html.split("<main", 1)[1]
+    assert "설명하는 비율" not in html and "$" not in body(html)
+    # 그러니 '손익 큰 순'이라고 말하지 않는다 (재계산 전의 실제 화면)
+    assert "손익 큰 순" not in body(html) and "큰 매매부터" not in body(html)
+    assert "이유가 비어 있는 결정 2건 · 최근 순 — 아직 실현 손익이 적힌 매매가 없어요" in html
+    assert "'시세·결과 재계산' 때 계산돼요" in html
+    assert cards(page(f"{URL}?order=recent")) == ["NONE", "OLDR"]
+    assert "손익 큰 순" not in body(page(f"{URL}?order=recent"))
+
+
+def test_order_buttons_only_where_there_is_pnl_to_rank_by(page, db_session: Session):
+    add(db_session, "LOSS", -500.0)
+    add(db_session, "HELD", outcome={"status": "open", "mark_return": 0.1})
+    add(db_session, "HELD", outcome={"status": "open", "mark_return": 0.2})
+    both = page()
+    assert 'aria-current="page">손익 큰 순</a>' in both
+    assert "실현 손익(번 돈·잃은 돈)이 큰 매매부터" in both
+    recent = page(f"{URL}?order=recent")
+    assert 'aria-current="page">최근 순</a>' in recent and "큰 매매부터" not in recent
+    # 보유 중인 종목만 고르면 줄 세울 손익이 없다: 최근 순이라고 말하고, 재계산 탓으로 돌리지 않는다
+    held = page(f"{URL}?ticker=HELD")
+    assert ">손익 큰 순</a>" not in held and "큰 매매부터" not in held
+    assert "이유가 비어 있는 결정 2건 · 최근 순 — 여기에는 실현 손익이 적힌 매매가 없어요" in held
+    assert "재계산" not in body(held)
+    assert "지우기" in held
 
 
 def test_empty_queue_says_done(page):
@@ -253,6 +326,30 @@ def test_card_close_date_keeps_year_when_it_differs(page, db_session: Session):
     assert "120일 보유 · 2026-03-03 청산" in card_of(html, long)
     assert '<span class="up">+20.0% (+$300)</span>' in card_of(html, long)
     assert "당일 청산" in card_of(html, day) and "0일" not in card_of(html, day)
+    assert '<span class="up">+1.0% ($0)</span>' in card_of(html, day)  # 1달러 미만: 부호 없이
+
+
+def test_card_closed_buy_shows_only_the_facts_it_has(page, db_session: Session):
+    base = {"status": "closed", "realized_return": -0.05, "realized_pnl": -50.0}
+    bare = add(db_session, "BARE", outcome=base)
+    days = add(db_session, "DAYS", outcome={**base, "holding_days": 12})
+    date_only = add(db_session, "DATE", outcome={**base, "closed_on": "2026-03-14"})
+    html = page()
+    assert '<span class="down">-5.0% (-$50)</span>' in head_of(html, bare)
+    assert "<small" not in head_of(html, bare) and "·" not in head_of(html, bare).split("→")[1]
+    assert '<small class="muted">· 12일 보유</small>' in head_of(html, days)
+    assert '<small class="muted">· 03-14 청산</small>' in head_of(html, date_only)
+
+
+def test_card_shows_no_dollars_next_to_an_unrealized_return(page, db_session: Session):
+    # 평가 수익률 옆에 실현 손익을 붙이면 서로 다른 것을 한 숫자처럼 읽게 된다
+    d = add(
+        db_session,
+        "MARK",
+        outcome={"status": "open", "mark_return": 0.3, "realized_pnl": 55.0, "holding_days": 9},
+    )
+    head = head_of(page(), d)
+    assert '<span class="up">+30.0%</span>' in head and "$" not in head
 
 
 def test_card_for_open_and_partial_buys(page, db_session: Session):
@@ -295,11 +392,32 @@ def test_card_for_open_and_partial_buys(page, db_session: Session):
             {"entry_kind": "add_up", "prior_return": 0.001},
             "불타기였어요 — 들고 있던 평단보다 위에서 더 샀어요",
         ),
+        # 반올림해서 0%면 숫자를 빼고 방향만
+        (
+            {"entry_kind": "add_down", "prior_return": -0.005},
+            "물타기였어요 — 들고 있던 평단보다 아래에서 더 샀어요",
+        ),
+        (
+            {"entry_kind": "add_down", "prior_return": -0.0149},
+            "물타기였어요 — 들고 있던 평단보다 1% 아래에서 더 샀어요",
+        ),
+        # 구분과 숫자의 방향이 어긋나면 숫자는 쓰지 않는다
+        (
+            {"entry_kind": "add_down", "prior_return": 0.12},
+            "물타기였어요 — 들고 있던 평단보다 아래에서 더 샀어요",
+        ),
+        # 평단과 똑같은 값이면 위도 아래도 아니다
+        ({"entry_kind": "add_up", "prior_return": 0.0}, "들고 있던 평단과 같은 값에 더 샀어요"),
+        ({"entry_kind": "add_down", "prior_return": 0}, "들고 있던 평단과 같은 값에 더 샀어요"),
     ],
 )
 def test_card_entry_hint_for_adds(page, db_session: Session, outcome: dict[str, Any], want: str):
     d = add(db_session, "ADDS", outcome={"status": "open", **outcome})
-    assert want in card_of(page(), d)
+    head = head_of(page(), d)
+    assert f'<p class="ctx muted">{want}</p>' in head
+    assert " 0%" not in head
+    if outcome.get("prior_return") == 0:
+        assert "타기" not in head and "위에서" not in head and "아래에서" not in head
 
 
 def test_card_has_no_entry_hint_for_new_positions_or_sells(page, db_session: Session):
@@ -429,6 +547,48 @@ def test_home_card_without_pnl_shows_latest_and_no_progress(
     home = db_client.get("/consult").text
     assert cards(home) == ["N4"]
     assert "미태깅 결정 5건 · <a" in home and "이유가 적혔어요" not in home
+    # 줄 세울 손익이 없으면 '손익이 큰 매매부터'라고 하지 않는다
+    assert "이유가 비어 있는 과거 결정 5건" in home and "손익이 큰 매매부터" not in home
+
+
+def test_home_progress_line_says_what_does_not_count(db_client: TestClient, db_session: Session):
+    login(db_client)
+    sold = add(db_session, "SOLD", -900.0, side="sell")
+    big = add(db_session, "BIGB", -500.0)
+    small = [add(db_session, f"S{i}", float(i + 1)) for i in range(4)]
+    add(db_session, "SEL2", 3.5, side="sell")
+    with_fill(db_session, big)
+    line = "청산한 매수 손익의 {}%에 이유가 적혔어요"
+    blank_saved = "'기억 안 남'이거나 이유 없이 저장한 1건은 이 비율에 들어가지 않아요"
+    no_sell = "(매도에 적은 이유는 이 비율에 들어가지 않아요)"
+    no_blank = f"({blank_saved})"
+    both = f"(매도에 적은 이유와 {blank_saved})"
+
+    home = db_client.get("/consult").text
+    assert cards(home) == ["SOLD"]  # 가장 큰 손익이 매도 쪽에 있다
+    assert f"{line.format(0)} {no_sell}" in home
+    # 매도에 이유를 적어도 비율은 그대로다 — 왜 그런지 계속 말해 준다
+    saved = db_client.post(f"/trades/{sold.id}/tags?queue=1", data={"reasons": "stop_loss"}).text
+    assert cards(saved) == ["BIGB"]
+    assert f"{line.format(0)} {no_sell}" in saved
+    # '모르면 그냥 저장'을 따랐을 때도 마찬가지
+    blank = db_client.post(f"/trades/{big.id}/tags?queue=1", data={}).text
+    assert cards(blank) == ["S3"]
+    assert f"{line.format(0)} {no_blank}" in blank and "매도에 적은" not in blank
+    done = db_client.post(f"/trades/{small[3].id}/tags?queue=1", data={"reasons": "dip_buy"}).text
+    assert cards(done) == ["SEL2"]
+    assert f"{line.format(1)} {both}" in done  # 4 / 510
+
+
+def test_home_progress_line_is_plain_when_everything_counts(
+    db_client: TestClient, db_session: Session
+):
+    login(db_client)
+    made = [add(db_session, f"S{i}", float(i + 1)) for i in range(5)]
+    with_fill(db_session, made[0])
+    home = db_client.get("/consult").text
+    assert "청산한 매수 손익의 0%에 이유가 적혔어요 · <a" in home
+    assert "들어가지 않아요" not in home
 
 
 def test_home_has_no_card_below_nudge_threshold(db_client: TestClient, db_session: Session):
