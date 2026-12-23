@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.books import BOOKS, MINE, SCREEN
 from app.db import SessionLocal
 from app.models import Decision, Fill
 from app.schema import ensure_schema
@@ -249,9 +250,12 @@ def _fill(
 
 
 def _positions(db: Session, prices: PriceService) -> str:
-    rows = watches(db, prices, date.today())
+    today = date.today()
+    rows = watches(db, prices, today)
+    bots = len(watches(db, prices, today, SCREEN))
+    tail = [f"(봇 가상 보유 {bots}종목은 따로 — /positions?book=screen)"] if bots else []
     if not rows:
-        return "보유 종목이 없습니다."
+        return "\n".join(["보유 종목이 없습니다.", *tail])
     out = ["보유 현황 (시세는 캐시 기준 — 갱신은 recompute_all):"]
     for w in rows:
         ret = _pct(w.position_return)
@@ -262,19 +266,23 @@ def _positions(db: Session, prices: PriceService) -> str:
         )
         for a in w.alerts:
             out.append(f"    [{a.level}] {a.text}")
-    return "\n".join(out)
+    return "\n".join([*out, *tail])
 
 
 def _scorecard(db: Session) -> str:
     consults = db.scalars(select(Decision).where(Decision.source == "consult")).all()
-    judged = [judged_from_decision(d) for d in consults if d.verdict]
     out = ["상담 성적표 (당시 판정 고정 채점):"]
-    for side, label in (("buy", "매수"), ("sell", "매도")):
-        c = build_scorecard(judged, side)
-        hit = f"{c.hits}/{c.scored}" if c.scored else "-"
-        follow = f"{c.followed}/{c.followable}" if c.followable else "-"
-        bss = f"{c.bss:+.2f}" if c.bss is not None else "-"
-        out.append(f"- {label}: 판정 {c.n}건 · 적중 {hit} · 판정 따름 {follow} · BSS {bss}")
+    for book, name in BOOKS.items():
+        judged = [judged_from_decision(d) for d in consults if d.verdict and d.book == book]
+        if not judged and book != MINE:
+            continue
+        out.append(f"[{name}]")
+        for side, label in (("buy", "매수"), ("sell", "매도")):
+            c = build_scorecard(judged, side)
+            hit = f"{c.hits}/{c.scored}" if c.scored else "-"
+            follow = f"{c.followed}/{c.followable}" if c.followable else "-"
+            bss = f"{c.bss:+.2f}" if c.bss is not None else "-"
+            out.append(f"- {label}: 판정 {c.n}건 · 적중 {hit} · 판정 따름 {follow} · BSS {bss}")
     return "\n".join(out)
 
 

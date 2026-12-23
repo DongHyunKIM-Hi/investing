@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.books import MINE, as_book
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
@@ -38,7 +39,7 @@ from app.services.recompute import track_skipped
 from app.services.scorecard import ACTIONS, build_scorecard, judged_from_decision
 from app.services.tagging import count_untagged, next_untagged
 from app.services.weekly import weekly_review
-from app.web import templates
+from app.web import book_tabs, templates
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -71,7 +72,7 @@ def _resume(db: Session, d: Decision) -> tuple[date | None, str | None]:
     if not needs_resume(d, today):
         return None, None
     try:
-        ctx = snapshot_context(db, d.ticker, d.side, PriceService(db), today)
+        ctx = snapshot_context(db, d.ticker, d.side, PriceService(db), today, d.book)
     except Exception as e:  # 시세 공급자 오류는 종류가 다양하다. 전에 본 상황으로 계속한다
         log.warning("consult %s resume: 시세를 못 받아 전 스냅샷 유지 (%s)", d.id, e)
         db.rollback()
@@ -141,7 +142,10 @@ def consult_home(
     request: Request, db: DB, ticker: str = "", side: str = "buy", error: str | None = None
 ):
     recent = db.scalars(
-        select(Decision).where(Decision.source == "consult").order_by(Decision.id.desc()).limit(20)
+        select(Decision)
+        .where(Decision.source == "consult", Decision.book == MINE)
+        .order_by(Decision.id.desc())
+        .limit(20)
     ).all()
     fill_count = db.scalar(select(func.count()).select_from(Fill)) or 0
     untagged = count_untagged(db)
@@ -387,8 +391,9 @@ def consult_action(
 
 
 @router.get("/backtest", response_class=HTMLResponse)
-def backtest_page(request: Request, db: DB):
-    decisions = db.scalars(select(Decision)).all()
+def backtest_page(request: Request, db: DB, book: str = MINE):
+    book = as_book(book)
+    decisions = db.scalars(select(Decision).where(Decision.book == book)).all()
     buy_cases = [case_from_decision(d) for d in decisions if d.side == "buy"]
     sell_cases = [case_from_decision(d) for d in decisions if d.side == "sell"]
     rows = backtest(buy_cases)
@@ -403,6 +408,7 @@ def backtest_page(request: Request, db: DB):
         request,
         "consult/backtest.html",
         {
+            **book_tabs(db, book),
             "rows": rows,
             "summary": summarize(rows),
             "sell_summary": summarize(sell_rows),

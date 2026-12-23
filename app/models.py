@@ -2,12 +2,26 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Date, DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    ColumnElement,
+    Date,
+    DateTime,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    case,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
+from app.books import MINE, ORIGIN_KEY, SCREEN, book_of
 from app.db import Base
 
 # Postgres에선 JSONB(->> 질의·인덱싱), SQLite에선 내장 JSON — 같은 모델이 양쪽에서 돈다
@@ -107,6 +121,16 @@ class Decision(Base):
         back_populates="decision", order_by="ConsultMessage.id", cascade="all, delete-orphan"
     )
 
+    @hybrid_property
+    def book(self) -> str:
+        """내 거래인가 봇의 가상 거래인가 (app/books.py). 쿼리에서도 `Decision.book == MINE`."""
+        return book_of(self.context)
+
+    @book.inplace.expression
+    @classmethod
+    def _book_expression(cls) -> ColumnElement[str]:
+        return case((cls.context[ORIGIN_KEY].as_string() == SCREEN, SCREEN), else_=MINE)
+
 
 class ConsultMessage(Base):
     """상담 대화 1턴. content는 Claude API 메시지 content 그대로(블록 목록) 저장해 재전송한다."""
@@ -144,6 +168,10 @@ class Fill(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), server_default=func.now())
 
     decision: Mapped[Decision | None] = relationship(back_populates="fills")
+
+    @property
+    def book(self) -> str:
+        return self.decision.book if self.decision is not None else MINE
 
 
 class LotMatch(Base):

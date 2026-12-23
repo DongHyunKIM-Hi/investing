@@ -6,12 +6,15 @@
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.books import MINE
 from app.models import Decision
 
 
 def untagged_filter() -> ColumnElement[bool]:
-    return Decision.tagged_at.is_(None) & or_(
-        Decision.source != "consult", Decision.verdict.is_not(None)
+    return (
+        Decision.tagged_at.is_(None)
+        & (Decision.book == MINE)
+        & or_(Decision.source != "consult", Decision.verdict.is_not(None))
     )
 
 

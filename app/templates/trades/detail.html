@@ -6,9 +6,9 @@
 {% set sources = {"csv": "CSV 가져오기", "consult": "상담", "manual": "직접 입력"} %}
 <hgroup>
   <h2>{{ d.ticker }} {{ "매수" if d.side == "buy" else "매도" }} · {{ d.decided_on }}</h2>
-  <p>{{ sources.get(d.source, d.source) }}로 만든 결정
+  <p>{% if d.book == "screen" %}<span class="tag">{{ BOOKS[d.book] }}</span> {% endif %}{{ sources.get(d.source, d.source) }}로 만든 결정
     {% if d.source == "consult" %}· <a href="/consult/{{ d.id }}">{{ "판정 화면" if d.verdict else "상담 화면" }}으로</a>{% endif %}
-    · <a href="/trades?ticker={{ d.ticker }}">{{ d.ticker }} 기록 전체</a></p>
+    · <a href="/trades?ticker={{ d.ticker }}{{ "&book=" ~ d.book if d.book != "mine" }}">{{ d.ticker }} 기록 전체</a></p>
 </hgroup>
 
 {% if chart %}

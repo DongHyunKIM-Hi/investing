@@ -1,0 +1,9 @@
+{# 장부 전환: 봇 가상 거래가 있을 때만 보인다. 부르는 쪽에서 books_path를 정한다 #}
+{% if show_books %}
+<nav class="actions books" aria-label="장부">
+  {% for key, label in BOOKS.items() %}
+  <a href="{{ books_path }}{{ "?book=" ~ key if key != "mine" }}" role="button" class="small {{ "" if key == book else "outline secondary" }}" {% if key == book %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+  {% if book == "screen" %}<small class="muted">스크리너 봇이 규칙대로 산 것으로 치는 기록이에요. 내 판정·리포트에는 들어가지 않아요.</small>{% endif %}
+</nav>
+{% endif %}

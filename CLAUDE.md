@@ -24,6 +24,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 ## 구조
 - `app/db.py`·`app/schema.py` — 엔진(SQLite는 WAL·외래키·잠금 대기 30초·레거시 트랜잭션 제어 끄고 SQLAlchemy가 BEGIN — savepoint·DDL 원자성) / 스키마 준비. `scripts/backup.sh`·`restore.sh`는 `DATABASE_URL`로 SQLite(온라인 백업 API — 로직은 `app/backup.py`, `scripts/sqlite_copy.py`가 감쌈)와 Postgres(pg_dump)를 고름. `scripts/pg_to_sqlite.py`는 이전용 1회 도구
 - `app/models.py` — Decision(결정: 이유·감정·context·outcome·판정·`action_note`=판정 거스른 이유), ConsultMessage(상담 대화), Fill(체결), LotMatch(FIFO 매칭), PriceBar/PriceCoverage(시세 캐시), JobRun(재계산 마지막 실행 기록, `services/jobs.py`: 화면 버튼·cron 모두 기록, `/health`의 `recompute_stale`과 보유 현황 '마지막 재계산'에 씀)
+- `app/books.py` — 장부 분리: 내 거래(`mine`)와 스크리너 봇의 가상 거래(`screen`, `context.origin`). `Decision.book`은 파이썬·SQL 양쪽에서 쓰는 hybrid, `Fill.book`은 결정을 따름(결정 없으면 mine). 유사 전적·패턴(`engine/`)·FIFO·보유·상담 이어가기·CSV 가져오기·주간 회고·태깅이 모두 장부별이고 기본은 `mine`. 화면은 `?book=screen` 탭(`_books.html`, 봇 기록이 있을 때만), API는 `book=`. **결정·체결을 새로 읽는 곳은 어느 장부인지 정할 것** (`tests/test_books.py`)
 - `app/taxonomy.py` — 이유·감정 고정 어휘. **key는 유사도 매칭 기준이므로 바꾸지 말 것** (label만 수정 가능)
 - `app/services/importer/` — `csv_parser`(CSV·xlsx→ParsedFill, 위쪽 제목 줄 자동 건너뜀), `presets`(증권사별 매핑·헤더 추측), `fifo`, `pipeline`(DB 저장, 같은 날·종목·방향 체결을 Decision 하나로 묶음. 상담 결정과 연결: 같은 날 수동 체결 → 상담일 전후 3일/+1일 순)
 - `app/services/tagging.py` — 미태깅 결정 조건·건수·다음 카드 (진행 중 상담은 제외). 홈 카드·매매 기록·주간 회고가 같이 씀
@@ -59,7 +60,7 @@ uv run pytest -q && uv run ruff check app tests && uv run ruff format --check ap
 - 금액은 `Decimal`(DB는 `Money`: Postgres `Numeric`, SQLite TEXT), 분석은 pandas float
 - 체결(Fill)은 CSV 원본 그대로 저장, 분할 보정은 계산할 때만 (`split_factor`)
 - 판정 화면에는 표본 수와 "투자 자문 아님"을 항상 표시
-- 유사 전적·패턴은 **판정 시점 이전에 청산된** 매매만 사용 (`Case.resolved_before`)
+- 유사 전적·패턴은 **판정 시점 이전에 청산된** 매매만 사용 (`Case.resolved_before`), **같은 장부끼리만** (`Case.book`)
 - 판정 기준 수익률은 평균이 아닌 중앙값 (테마주 대박 한 건이 평균을 왜곡)
 - 상담 대화는 API content 블록 그대로 append-only 저장·재전송 (thinking 블록 수정 금지)
 

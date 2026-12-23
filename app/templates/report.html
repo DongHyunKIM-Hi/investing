@@ -40,6 +40,7 @@
   <h2>껄껄껄 리포트</h2>
   <p>"그때 살걸, 팔걸"을 반복하게 만든 내 습관을 지난 매매 전체에서 찾아요.</p>
 </hgroup>
+{% with books_path="/report" %}{% include "_books.html" %}{% endwith %}
 
 {% if o.n == 0 %}
 <article>

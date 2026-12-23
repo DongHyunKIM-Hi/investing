@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.books import MINE, as_book
 from app.config import settings
 from app.db import get_db
 from app.models import Decision, Fill
@@ -25,7 +26,7 @@ from app.services.market.prices import PriceService
 from app.services.recompute import recompute_tickers, track_skipped
 from app.services.tagging import count_untagged, next_untagged, untagged_filter
 from app.taxonomy import EMOTIONS, reasons_for
-from app.web import templates
+from app.web import book_tabs, templates
 
 router = APIRouter(prefix="/trades")
 DB = Annotated[Session, Depends(get_db)]
@@ -48,10 +49,17 @@ PAGE_SIZE = 50
 
 @router.get("", response_class=HTMLResponse)
 def list_trades(
-    request: Request, db: DB, ticker: str = "", side: str = "", status: str = "", page: int = 1
+    request: Request,
+    db: DB,
+    ticker: str = "",
+    side: str = "",
+    status: str = "",
+    page: int = 1,
+    book: str = MINE,
 ):
     symbol = ticker.strip().upper()
-    query = select(Decision)
+    book = as_book(book)
+    query = select(Decision).where(Decision.book == book)
     if symbol:
         query = query.where(Decision.ticker == symbol)
     if side in SIDES:
@@ -67,10 +75,12 @@ def list_trades(
         .offset((page - 1) * PAGE_SIZE)
     ).all()
     untagged = count_untagged(db)
-    tickers = db.scalars(select(Decision.ticker).distinct().order_by(Decision.ticker)).all()
+    tickers = db.scalars(
+        select(Decision.ticker).where(Decision.book == book).distinct().order_by(Decision.ticker)
+    ).all()
     consults = db.scalars(
         select(Decision)
-        .where(Decision.source == "consult")
+        .where(Decision.source == "consult", Decision.book == MINE)
         .options(selectinload(Decision.fills))  # find_loose가 fills를 보므로 미리 묶어 받는다
     ).all()
     loose = find_loose(consults, date.today()).count
@@ -78,6 +88,7 @@ def list_trades(
         request,
         "trades/list.html",
         {
+            **book_tabs(db, book),
             "decisions": decisions,
             "total": total,
             "page": page,
@@ -95,7 +106,7 @@ EXPORT_COLUMNS = [
     "id", "decided_on", "ticker", "side", "source", "user_action", "reason_tags", "emotion",
     "conviction", "target_price", "stop_price", "horizon_days", "verdict", "win_prob",
     "status", "realized_return", "mark_return", "excess_return", "holding_days", "max_drawdown",
-    "post_exit_20d", "fwd_20d", "reason_text", "action_note",
+    "post_exit_20d", "fwd_20d", "reason_text", "action_note", "book",
 ]  # fmt: skip
 
 
@@ -103,7 +114,7 @@ EXPORT_COLUMNS = [
 def cleanup_page(request: Request, db: DB, notice: str | None = None):
     consults = db.scalars(
         select(Decision)
-        .where(Decision.source == "consult")
+        .where(Decision.source == "consult", Decision.book == MINE)
         .options(selectinload(Decision.fills))  # find_loose가 결정마다 fills를 본다
     ).all()
     loose = find_loose(consults, date.today())
@@ -139,6 +150,7 @@ def export_decisions(db: DB):
                 "win_prob": d.win_prob if d.win_prob is not None else "",
                 "reason_text": d.reason_text or "",
                 "action_note": d.action_note or "",
+                "book": d.book,
                 **{k: ("" if o.get(k) is None else o[k]) for k in EXPORT_COLUMNS[14:22]},
             }
         )
