@@ -12,7 +12,7 @@
 </article>
 {% elif tag_next %}
 <details class="tag-nudge" open>
-  <summary><strong>이유가 비어 있는 과거 결정 {{ untagged }}건</strong> <small class="muted">· 태깅하면 판정에 쓰는 표본이 늘어요. 기억나는 만큼만, 모르면 그냥 저장.</small></summary>
+  <summary><strong>이유가 비어 있는 과거 결정 {{ untagged }}건</strong> <small class="muted">· 실현 손익이 큰 매매부터 보여드려요. 태깅하면 판정에 쓰는 표본이 늘어요. 기억나는 만큼만, 모르면 그냥 저장.</small></summary>
   <div id="tag-queue">{% with saved = None %}{% include "trades/_tag_queue.html" %}{% endwith %}</div>
 </details>
 {% elif untagged %}
