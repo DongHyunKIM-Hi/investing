@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING
 
+from app.services import habits
 from app.services.beast import is_beast
 from app.services.engine.case import UNKNOWN, Case
 from app.services.engine.verdict import (
@@ -41,6 +42,7 @@ MODE_LABELS: dict[str, str] = {
     "normal": "일반 매매",
 }
 MISTAKES_TOP = 3
+MONEY_TOP = 5  # 가장 크게 잃은·번 매매를 몇 건 보여 줄지
 EARLY_EXITS_TOP = 5
 TICKERS_TOP = 10
 RECENT_SKIPS = 10
@@ -172,6 +174,43 @@ class Holding:
 
 
 @dataclass(frozen=True)
+class MoneyGroup:
+    """습관 묶음 한 줄: 승률·중앙값 수익률에 더해 실제로 벌거나 잃은 돈."""
+
+    kind: str  # hold | entry | size
+    key: str
+    label: str
+    stats: Stats
+    pnl: float | None  # 실현 손익 합계(달러). 금액이 기록된 매매가 하나도 없으면 None
+
+
+@dataclass(frozen=True)
+class Money:
+    """금액이 기록된 청산 매수의 실현 손익(달러). 승률과 따로 '얼마를'을 본다."""
+
+    n: int
+    win_rate: float | None  # 같은 매매들의 승률 (본전 승률과 나란히 보여 준다)
+    winners: int  # 손익이 플러스인 매매 수
+    losers: int
+    total: float
+    gains: float  # 번 돈 합계 (>= 0)
+    losses: float  # 잃은 돈 합계 (<= 0)
+    avg_gain: float | None  # 수익 1건 평균
+    avg_loss: float | None  # 손실 1건 평균 (음수)
+    payoff: float | None  # 손익비 = 수익 1건 평균 ÷ |손실 1건 평균|
+    # 이 손익비에서 손익 합계가 0이 되는 승률 = 1 / (1 + 손익비).
+    # 수익·손실 어느 한쪽이 MIN_SAMPLES 미만이면 한두 건으로 단정하는 말이 돼서 None
+    breakeven_win_rate: float | None
+    # 잃은 돈 중 가장 크게 잃은 1건의 비율. 손실이 MIN_SAMPLES 미만이면 뻔한 숫자라 None
+    worst_share: float | None
+    worst: list[Case]  # 가장 크게 잃은 순
+    best: list[Case]  # 가장 크게 번 순
+    # 수수료가 0으로 기록된 매매 수 — 그 매매의 손익은 수수료 전 금액이다 (증권사 응답에 수수료가
+    # 없으면 0으로 저장된다). 수수료 키가 없는 결과가 섞여 있어 알 수 없으면 None
+    fee_free: int | None = None
+
+
+@dataclass(frozen=True)
 class Report:
     overall: Stats  # 청산된 매수
     open_count: int
@@ -184,6 +223,10 @@ class Report:
     by_plan: list[Pattern]
     by_follow: list[Pattern]  # 추천·비추천을 따랐나 (상담 후 체결된 매수만)
     by_mode: list[Pattern]  # 야수의 심장(1~2일 단타) vs 일반. 단타가 하나도 없으면 빈 목록
+    money: Money | None  # 금액이 기록된 청산 매수가 없으면(재계산 전 데이터) None
+    by_hold: list[MoneyGroup]  # 보유 기간 짧은 순 (고정)
+    by_entry: list[MoneyGroup]  # 새로 진입 → 물타기 → 불타기 (고정)
+    by_size: list[MoneyGroup]  # 작게 → 보통 → 크게 (고정). 금액 있는 매매가 적으면 빈 목록
     mistakes: list[Pattern]
     early_exits: EarlyExits
     holding: Holding
@@ -229,6 +272,70 @@ def find_mistakes(groups: Iterable[Pattern], top: int = MISTAKES_TOP) -> list[Pa
     ]
     bad.sort(key=lambda p: (_badness(p), p.stats.median_return or 0))
     return bad[:top]
+
+
+def money(closed: Sequence[Case], top: int = MONEY_TOP) -> Money | None:
+    priced = [c for c in closed if c.pnl is not None]
+    if not priced:
+        return None
+    by_pnl = sorted(priced, key=lambda c: (c.pnl or 0.0, c.id))
+    won = [c for c in by_pnl if (c.pnl or 0.0) > 0]
+    lost = [c for c in by_pnl if (c.pnl or 0.0) < 0]
+    gains = round(sum(c.pnl or 0.0 for c in won), 2)
+    losses = round(sum(c.pnl or 0.0 for c in lost), 2)
+    avg_gain = gains / len(won) if won else None
+    avg_loss = losses / len(lost) if lost else None
+    payoff = avg_gain / abs(avg_loss) if avg_gain is not None and avg_loss else None
+    enough = min(len(won), len(lost)) >= MIN_SAMPLES
+    fees = [c.fees for c in priced]
+    return Money(
+        n=len(priced),
+        win_rate=stats(priced).win_rate,
+        winners=len(won),
+        losers=len(lost),
+        total=round(gains + losses, 2),
+        gains=gains,
+        losses=losses,
+        avg_gain=avg_gain,
+        avg_loss=avg_loss,
+        payoff=payoff,
+        breakeven_win_rate=1 / (1 + payoff) if payoff is not None and enough else None,
+        worst_share=(lost[0].pnl or 0.0) / losses if len(lost) >= MIN_SAMPLES and losses else None,
+        worst=lost[:top],
+        best=won[::-1][:top],
+        fee_free=None if None in fees else sum(1 for fee in fees if fee == 0),
+    )
+
+
+def _money_groups(
+    kind: str, labels: Iterable[tuple[str, str]], members: dict[str, list[Case]]
+) -> list[MoneyGroup]:
+    """labels 순서 그대로, 빈 묶음은 뺀다 (짧은→긴, 작게→크게로 읽는 표라 승률 순으로 안 섞는다)."""
+    found = []
+    for key, label in labels:
+        cases = members.get(key) or []
+        if not cases:
+            continue
+        amounts = [c.pnl for c in cases if c.pnl is not None]
+        pnl = round(sum(amounts), 2) if amounts else None
+        found.append(MoneyGroup(kind, key, label, stats(cases), pnl))
+    return found
+
+
+def _as_patterns(
+    groups: Iterable[MoneyGroup], phrases: dict[str, str], total: int
+) -> list[Pattern]:
+    """습관 묶음을 '반복되는 실수' 후보로. 문장에는 표의 줄 이름 대신 풀어 쓴 말을 쓴다.
+
+    total: 청산된 매수 전체 건수. 표에는 그대로 두되 후보에서는 두 가지를 뺀다.
+    - 매매 전부가 든 묶음: 비교할 다른 묶음이 없어 전체 성적(화면 맨 위)을 다시 말할 뿐이다
+    - '새로 진입': 모든 포지션이 그렇게 시작한다. 고를 수 있는 습관(물타기·불타기)이 아니다
+    """
+    return [
+        Pattern(g.kind, g.key, phrases[g.key], g.stats)
+        for g in groups
+        if g.stats.n < total and not (g.kind == "entry" and g.key == habits.NEW)
+    ]
 
 
 def early_exits(closed: Sequence[Case], top: int = EARLY_EXITS_TOP) -> EarlyExits:
@@ -317,6 +424,20 @@ def build_report(
         else []
     )
 
+    by_hold = _money_groups(
+        "hold", ((b.key, b.label) for b in habits.HOLD_BUCKETS), habits.by_hold(closed)
+    )
+    entered: dict[str, list[Case]] = {key: [] for key in habits.ENTRY_LABELS}
+    for c in closed:
+        if c.entry_kind in entered:
+            entered[c.entry_kind].append(c)
+    by_entry = _money_groups("entry", habits.ENTRY_LABELS.items(), entered)
+    by_size = _money_groups("size", habits.SIZE_LABELS.items(), habits.by_size(closed))
+    habit_patterns = [
+        *_as_patterns(by_hold, {b.key: b.phrase for b in habits.HOLD_BUCKETS}, len(closed)),
+        *_as_patterns(by_entry, habits.ENTRY_PHRASES, len(closed)),
+    ]
+
     return Report(
         overall=stats(closed),
         open_count=len(buys) - len(closed),
@@ -329,8 +450,21 @@ def build_report(
         by_plan=by_plan,
         by_follow=by_follow,
         by_mode=by_mode,
+        money=money(closed),
+        by_hold=by_hold,
+        by_entry=by_entry,
+        by_size=by_size,
         mistakes=find_mistakes(
-            [*by_tag, *by_emotion, *by_situation, *by_ticker, *by_plan, *by_follow, *by_mode]
+            [
+                *by_tag,
+                *by_emotion,
+                *by_situation,
+                *by_ticker,
+                *by_plan,
+                *by_follow,
+                *by_mode,
+                *habit_patterns,
+            ]
         ),
         early_exits=early_exits(closed),
         holding=holding(closed),

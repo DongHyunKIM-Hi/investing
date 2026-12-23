@@ -8,16 +8,19 @@ from collections import defaultdict
 from collections.abc import Iterable
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Decision, Fill, LotMatch
+from app.services.habits import EntryState, entry_kind, first_buy, prior_return, walk_entries
 from app.services.importer.fifo import FillIn, match_fifo
 from app.services.importer.splits import split_factor
 from app.services.market.prices import BENCHMARK, PriceService
 from app.services.market.snapshot import build_snapshot
 from app.services.outcomes import FillLite, Leg, buy_outcome, sell_outcome, skip_outcome
+from app.services.position import PricedFill
 
 log = logging.getLogger(__name__)
 LOOKBACK = timedelta(days=400)  # 200일선·52주 고점 계산용
@@ -70,6 +73,16 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
         for f in fills
     }
     legs = [Leg(lite[m.buy_id], lite[m.sell_id], m.quantity) for m in matches]
+    # 매수 직전 보유 상태(물타기·불타기 구분). 짝짓기와 같은 보정값·같은 장부 단위로 걷는다
+    priced = {
+        f.id: PricedFill(f.id, f.side, f.trade_date, f.seq, lite[f.id].price, adj_qty[f.id])
+        for f in fills
+    }
+    entries = {
+        fill_id: state
+        for rows in by_book.values()
+        for fill_id, state in walk_entries(priced[r.id] for r in rows).states.items()
+    }
 
     start = min(f.trade_date for f in fills) - LOOKBACK
     bars = prices.bars(ticker, start, date.today())
@@ -98,6 +111,7 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
                 ),
                 # 결정 뒤 분할 비율. 상담 때 적은 손절가를 지금 기준 가격과 비교할 때 나눈다
                 "plan_factor": float(split_factor(d.decided_on, splits)),
+                **_entry(first_buy(priced[i] for i in ids), entries),
             }
         else:
             d.outcome = sell_outcome(
@@ -107,6 +121,18 @@ def _recompute_ticker(db: Session, ticker: str, prices: PriceService) -> list[st
                 spy,
             )
     return warnings
+
+
+def _entry(first: PricedFill | None, entries: dict[int, EntryState]) -> dict[str, Any]:
+    """매수 결정의 진입 방식: 첫 매수 체결 직전에 들고 있었나, 평단보다 싸게 샀나."""
+    if first is None:
+        return {}
+    state = entries[first.id]
+    return {
+        "entry_kind": entry_kind(state, first.price),
+        "prior_qty": float(state.prior_qty),
+        "prior_return": prior_return(state, first.price),
+    }
 
 
 def track_skipped(db: Session, prices: PriceService, ids: Iterable[int] | None = None) -> list[str]:

@@ -168,7 +168,7 @@ SITUATIONS: dict[str, tuple[str, Callable[[Ctx], bool]]] = {
 
 @dataclass(frozen=True)
 class Pattern:
-    kind: str  # tag | emotion | situation | position | ticker | plan
+    kind: str  # tag | emotion | situation | position | ticker | plan | mode | hold | entry
     key: str
     label: str
     stats: Stats
@@ -185,6 +185,10 @@ class Pattern:
             "position": f"{self.label} {verb}",
             "ticker": f"{self.label}을(를) {verb}",
             "plan": self.label,
+            "mode": self.label.removesuffix(" 매매"),
+            # 리포트의 습관 묶음(app/services/habits.py): label이 "31일 넘게 든"·"물타기로 산"
+            "hold": self.label,
+            "entry": self.label,
         }[self.kind]
         if self.side == "sell":
             # 매도의 ret은 -(판 뒤 20일 수익률)이므로 부호를 되돌려 보여 준다

@@ -25,6 +25,12 @@
     <div><small>평균 매수가</small><b>{% if o.avg_entry %}${{ "%.2f"|format(o.avg_entry) }}{% else %}–{% endif %}</b></div>
     <div><small>{{ "실현 수익률" if o.status == "closed" else "평가 수익률" }}</small>
       {% set r = o.realized_return if o.status == "closed" else o.mark_return %}<b class="{{ r|tone }}">{{ r|pct }}</b></div>
+    {% if o.invested is defined and o.invested is not none %}
+    <div><small>매수 금액</small><b>${{ "{:,.2f}".format(o.invested) }}</b></div>
+    {% endif %}
+    {% if o.realized_pnl is defined and o.realized_pnl is not none %}
+    <div><small>{{ "실현 손익" if o.status == "closed" else "실현 손익 (판 만큼)" }}</small><b class="{{ o.realized_pnl|tone }}">{{ o.realized_pnl|usd(2) }}</b></div>
+    {% endif %}
     <div><small>SPY 대비</small><b class="{{ o.excess_return|tone }}">{{ o.excess_return|pct }}</b></div>
     <div><small>보유일</small><b>{{ o.holding_days if o.holding_days is not none else "–" }}</b></div>
     <div><small>보유 중 최대낙폭</small><b class="{{ o.max_drawdown|tone }}">{{ o.max_drawdown|pct }}</b></div>
@@ -32,6 +38,9 @@
     {% else %}
     <div><small>판 날</small><b>{{ o.sold_on or "–" }}</b></div>
     <div><small>실현 수익률</small><b class="{{ o.realized_return|tone }}">{{ o.realized_return|pct }}</b></div>
+    {% if o.realized_pnl is defined and o.realized_pnl is not none %}
+    <div><small>실현 손익</small><b class="{{ o.realized_pnl|tone }}">{{ o.realized_pnl|usd(2) }}</b></div>
+    {% endif %}
     <div><small>보유일</small><b>{{ o.holding_days if o.holding_days is not none else "–" }}</b></div>
     <div><small>판 뒤 20일</small><b class="{{ o.post_exit_20d|tone }}">{{ o.post_exit_20d|pct }}</b>
       {% if o.post_exit_20d is none %}<small class="muted">아직 20거래일 전</small>{% endif %}</div>
