@@ -5,7 +5,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.books import MINE
+from app.books import MINE, SCREEN
 from app.models import Decision, Fill
 from app.services.consult import holding_of
 from app.services.engine.case import case_from_decision
@@ -50,6 +50,7 @@ def watches(db: Session, prices: PriceService, today: date, book: str = MINE) ->
                 plan=pos.get("buy_plan"),
                 today=today,
                 hold_profile=profile,
+                whose="봇" if book == SCREEN else "내",
             )
         )
     return sort_watches(out)

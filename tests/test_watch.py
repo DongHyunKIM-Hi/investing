@@ -149,3 +149,32 @@ def test_habit_alert_on_the_day_of_purchase():
     assert w.alerts[-1].text.startswith(
         "오늘 샀고 지금 -2.0%예요. 과거에 산 날 바로 판 내 매수 5건"
     )
+
+
+def test_habit_alert_never_reads_minus_zero():
+    """몇 센트 아래(-0.03%)는 화면에 '-0.0%'로 보인다. 보이는 숫자가 손실일 때만 알린다."""
+
+    def habit(last: float) -> list[str]:
+        w = check_position(
+            "A", 1, 100.0, OPENED, last, TODAY, None, TODAY, hold_profile=profile(20, 5)
+        )
+        return [a.text for a in w.alerts if "과거에" in a.text]
+
+    assert not habit(99.97)
+    assert not habit(99.951)  # -0.049% → 여전히 -0.0%
+    shown = habit(99.9)
+    assert len(shown) == 1 and "지금 -0.1%예요" in shown[0]
+    # 알림이 없으면 급한 정도도 그대로다 (계획 없는 종목의 안내만)
+    prof = profile(20, 5)
+    w = check_position("A", 1, 100.0, OPENED, 99.97, TODAY, None, TODAY, hold_profile=prof)
+    assert levels(w) == ["info"] and w.urgency == 3
+
+
+def test_habit_alert_names_whose_history_it_is():
+    """봇 장부의 보유 종목에 '내 매수'라고 하면 사실이 아니다."""
+    args = ("IONQ", 10, 50.0, date(2026, 9, 17), 43.85, TODAY, PLAN, TODAY)
+    mine = check_position(*args, hold_profile=profile(20, 5))
+    bot = check_position(*args, hold_profile=profile(20, 5), whose="봇")
+    assert "31일 넘게 든 내 매수 20건 중" in mine.alerts[-1].text
+    assert "31일 넘게 든 봇 매수 20건 중" in bot.alerts[-1].text
+    assert "내 매수" not in bot.alerts[-1].text

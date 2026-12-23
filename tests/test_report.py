@@ -274,10 +274,11 @@ def paid(
     held: int = 10,
     entry: str | None = "new",
     ticker: str = "IONQ",
+    fees: float | None = None,
 ) -> Case:
     """금액이 기록된 청산 매수. 수익률은 손익 ÷ 매수 금액."""
     c = case(id, pnl / invested, held=held, ticker=ticker)
-    return replace(c, pnl=pnl, invested=invested, entry_kind=entry)
+    return replace(c, pnl=pnl, invested=invested, entry_kind=entry, fees=fees)
 
 
 def test_money_is_hidden_until_amounts_exist():
@@ -332,6 +333,33 @@ def test_money_without_losses_or_without_gains():
     assert only_losses.worst_share is None  # 손실 2건에서 '한 건이 75%'는 뻔한 말이다
     three = build_report([paid(1, -10.0), paid(2, -30.0), paid(3, -60.0)]).money
     assert three is not None and three.worst_share == pytest.approx(0.6)
+
+
+def test_breakeven_win_rate_needs_samples_on_both_sides():
+    """수익 1건·손실 1건으로 '본전 승률 60%'라고 단정하지 않는다 (표의 '표본 적음'과 같은 기준)."""
+    two = build_report([paid(1, 20.0), paid(2, -30.0)]).money
+    assert two is not None
+    assert two.payoff == pytest.approx(20 / 30)  # 손익비 자체는 건수와 함께 보여 준다
+    assert two.breakeven_win_rate is None
+    lopsided = build_report([*(paid(i, 20.0) for i in range(1, 6)), paid(6, -30.0)]).money
+    assert lopsided is not None and lopsided.breakeven_win_rate is None  # 손실이 1건뿐
+    enough = build_report(
+        [*(paid(i, 20.0) for i in range(1, 4)), *(paid(i, -30.0) for i in range(4, 7))]
+    ).money
+    assert enough is not None and enough.breakeven_win_rate == pytest.approx(0.6)
+
+
+def test_money_counts_trades_without_recorded_fees():
+    """수수료가 0으로 저장된 매매(증권사 응답에 수수료가 없음)는 손익이 수수료 전 금액이다."""
+    none_recorded = build_report([paid(1, 10.0, fees=0.0), paid(2, -5.0, fees=0.0)]).money
+    assert none_recorded is not None and none_recorded.fee_free == 2 == none_recorded.n
+    mixed = build_report([paid(1, 10.0, fees=0.0), paid(2, -5.0, fees=1.2)]).money
+    assert mixed is not None and mixed.fee_free == 1
+    all_paid = build_report([paid(1, 10.0, fees=0.4), paid(2, -5.0, fees=1.2)]).money
+    assert all_paid is not None and all_paid.fee_free == 0
+    # 수수료 키가 없는 결과가 섞이면 어느 쪽인지 말할 수 없다
+    unknown = build_report([paid(1, 10.0, fees=0.0), paid(2, -5.0)]).money
+    assert unknown is not None and unknown.fee_free is None
 
 
 def test_hold_groups_run_short_to_long_with_dollar_totals():
@@ -393,6 +421,36 @@ def test_long_holds_and_averaging_down_become_mistakes():
     assert {p.key for p in r.mistakes} == {"d31", "add_down", "IONQ"}
 
 
+def test_a_first_purchase_is_not_listed_as_a_mistake():
+    """'새로 진입'은 모든 포지션의 시작이지 습관이 아니다. 표에는 나오지만 실수 후보는 아니다."""
+    buys = [
+        *(paid(i, -50.0, held=2, entry="new", ticker=f"N{i}") for i in range(1, 9)),
+        *(paid(i, 40.0, held=20, entry="add_up", ticker=f"U{i}") for i in range(9, 13)),
+    ]
+    r = build_report(buys)
+    assert [(g.key, g.stats.n, g.stats.wins) for g in r.by_entry] == [
+        ("new", 8, 0),
+        ("add_up", 4, 4),
+    ]
+    assert [(p.kind, p.key) for p in r.mistakes] == [("hold", "d1_3")]
+
+
+def test_a_group_holding_every_trade_is_not_a_habit():
+    """매매가 전부 한 구간이면 그 줄은 전체 성적을 다시 말할 뿐이다 (반복되는 실수에 안 올린다)."""
+    buys = [
+        paid(i, 30.0 if i <= 4 else -30.0, held=2, entry="add_down", ticker=f"T{i}")
+        for i in range(1, 13)
+    ]
+    r = build_report(buys)
+    assert r.overall.n == 12 and r.overall.wins == 4
+    assert [(g.key, g.stats.n) for g in r.by_hold] == [("d1_3", 12)]
+    assert [(g.key, g.stats.n) for g in r.by_entry] == [("add_down", 12)]
+    assert r.mistakes == []
+    # 다른 구간이 하나라도 있으면 비교가 되므로 다시 후보가 된다
+    r = build_report([*buys, paid(13, 30.0, held=45, entry="new", ticker="T13")])
+    assert {(p.kind, p.key) for p in r.mistakes} == {("hold", "d1_3"), ("entry", "add_down")}
+
+
 def test_case_from_decision_reads_money_keys():
     from app.models import Decision
     from app.services.engine.case import case_from_decision
@@ -407,18 +465,19 @@ def test_case_from_decision_reads_money_keys():
         "closed_cost": 1000.0,
         "realized_pnl": -100.0,
         "entry_kind": "add_down",
+        "fees": 2.5,
     }
     d = Decision(
         id=1, ticker="A", side="buy", source="csv", decided_on=date(2026, 2, 1),
         reason_tags=[], outcome=outcome,
     )  # fmt: skip
     c = case_from_decision(d)
-    assert (c.pnl, c.invested, c.entry_kind) == (-100.0, 1000.0, "add_down")
+    assert (c.pnl, c.invested, c.entry_kind, c.fees) == (-100.0, 1000.0, "add_down", 2.5)
     # 일부만 판 매수: 손익은 청산된 뒤에만, 매수 금액은 바로 안다
     d.outcome = {**outcome, "status": "partial", "win": None}
     part = case_from_decision(d)
-    assert (part.pnl, part.invested) == (None, 1000.0)
+    assert (part.pnl, part.invested, part.fees) == (None, 1000.0, None)
     # 금액 키가 없는 예전 결과도 그대로 읽힌다
     d.outcome = {"status": "closed", "closed_on": "2026-03-01", "win": True}
     old = case_from_decision(d)
-    assert (old.pnl, old.invested, old.entry_kind) == (None, None, None)
+    assert (old.pnl, old.invested, old.entry_kind, old.fees) == (None, None, None, None)

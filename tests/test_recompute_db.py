@@ -130,3 +130,34 @@ def test_entry_kind_is_per_book(db_session: Session):
     recompute_tickers(db_session, ["ZZZT"], PriceService(db_session, provider=FakeProvider()))
     assert (bot.outcome or {})["entry_kind"] == "new"
     assert (mine.outcome or {})["entry_kind"] == "new"
+
+
+def test_entry_kind_uses_split_adjusted_prices_and_quantities(db_session: Session):
+    """분할 전 체결은 지금 기준(수량 × 비율, 가격 ÷ 비율)으로 바꿔서 직전 평단·수량과 견준다.
+
+    10주 @ $100 → 2:1 분할(평단 $50, 20주) → 10주 @ $60 은 평단 위에서 더 산 것(불타기)이다.
+    원래 가격으로 견주면 $60 < $100 이라 물타기로, 원래 수량이면 직전 보유가 10주로 잘못 나온다.
+    """
+    import_fills(
+        db_session,
+        [
+            pfill("buy", date(2026, 3, 2), "100", 10, "b1"),
+            pfill("buy", date(2026, 3, 9), "60", 10, "b2"),
+            pfill("buy", date(2026, 3, 16), "40", 10, "b3"),
+        ],
+    )
+    prices = PriceService(db_session, provider=FakeProvider(splits=[(date(2026, 3, 5), 2.0)]))
+    assert recompute_tickers(db_session, ["ZZZT"], prices) == []
+
+    buys = db_session.scalars(
+        select(Decision).where(Decision.side == "buy").order_by(Decision.decided_on)
+    ).all()
+    outcomes = [d.outcome or {} for d in buys]
+    assert [(o["entry_kind"], o["prior_qty"], o["prior_return"]) for o in outcomes] == [
+        ("new", 0.0, None),
+        ("add_up", 20.0, 0.2),  # 평단 $50 → $60
+        ("add_down", 30.0, -0.25),  # 평단 (20×50 + 10×60) / 30 = $53.33 → $40
+    ]
+    # 금액은 분할과 상관없이 실제로 낸 돈 그대로 (수수료 1달러씩)
+    assert [o["invested"] for o in outcomes] == [1001.0, 601.0, 401.0]
+    assert [o["plan_factor"] for o in outcomes] == [2.0, 1.0, 1.0]

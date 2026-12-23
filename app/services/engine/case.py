@@ -48,6 +48,7 @@ class Case:
     pnl: float | None = None  # 청산된 매수의 실현 손익(달러)
     invested: float | None = None  # 매수 금액(달러, 수수료 포함)
     entry_kind: str | None = None  # new | add_down(물타기) | add_up(불타기)
+    fees: float | None = None  # pnl에서 이미 뺀 수수료(달러). 0이면 체결 기록에 수수료가 없다
 
     @property
     def book(self) -> str:
@@ -93,6 +94,7 @@ def case_from_decision(d: "Decision") -> Case:
         pnl=o.get("realized_pnl") if closed else None,
         invested=o.get("invested"),
         entry_kind=o.get("entry_kind"),
+        fees=o.get("fees") if closed else None,
     )
 
 

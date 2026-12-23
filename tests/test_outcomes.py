@@ -160,7 +160,7 @@ OLD_SELL = {
     "post_exit_on": "2026-01-25",
     "post_exit_spy_20d": 0.1,
 }
-NEW_BUY_KEYS = {"invested", "closed_cost", "realized_pnl"}
+NEW_BUY_KEYS = {"invested", "closed_cost", "realized_pnl", "fees"}
 NEW_SELL_KEYS = {"proceeds", "realized_pnl"}
 
 
@@ -195,6 +195,7 @@ def test_buy_money_uses_fees_and_matches_realized_return():
     assert out["invested"] == 1010.0
     assert out["closed_cost"] == 1010.0
     assert out["realized_pnl"] == 178.0
+    assert out["fees"] == 22.0  # 그 손익에 들어간 수수료: 매수 10 + 매도 12
     # 수익률과 같은 조각·같은 수수료 배분으로 계산한 값이다
     ratio = out["realized_pnl"] / out["closed_cost"]
     assert ratio == pytest.approx(out["realized_return"], abs=1e-4)
@@ -206,6 +207,7 @@ def test_buy_money_for_open_and_partial_positions():
     still = buy_outcome([b1, b2], [], prices, prices, prices)
     assert still["invested"] == 410.0  # 200 + 208 + 수수료 2
     assert still["closed_cost"] is None and still["realized_pnl"] is None
+    assert still["fees"] is None  # 아직 판 게 없으면 손익도, 거기 들어간 수수료도 없다
 
     sell = fill(3, 2, "110", "1")
     part = buy_outcome([b1, b2], [Leg(b1, sell, D("1"))], prices, prices, prices)
@@ -213,6 +215,7 @@ def test_buy_money_for_open_and_partial_positions():
     assert part["invested"] == 410.0
     assert part["closed_cost"] == 100.5
     assert part["realized_pnl"] == 9.5
+    assert part["fees"] == 0.5  # 판 1주 몫만 (매도 체결에는 수수료가 없다)
 
 
 def test_sell_money_counts_matched_legs_only():
@@ -225,3 +228,15 @@ def test_sell_money_counts_matched_legs_only():
     # 매수 기록 없이 판 매도는 원가를 모른다
     orphan = sell_outcome([sell], [], prices)
     assert orphan["proceeds"] is None and orphan["realized_pnl"] is None
+
+
+def test_buy_fees_are_zero_when_the_fills_carry_none():
+    """수수료가 응답에 없는 증권사 가져오기(fee=0): 손익이 수수료 전 금액임을 알 수 있어야 한다."""
+    prices = series([100, 90, 80, 110, 120])
+    buy, sell = fill(1, 0, "100", "10"), fill(2, 4, "120", "10")
+    out = buy_outcome([buy], [Leg(buy, sell, D("10"))], prices, prices, prices)
+    assert out["fees"] == 0.0 and out["realized_pnl"] == 200.0
+    # 매도 쪽에만 수수료가 있어도 센다 (수량 비율로 나눈 몫)
+    half = fill(3, 4, "120", "20", fee="3")
+    out = buy_outcome([buy], [Leg(buy, half, D("10"))], prices, prices, prices)
+    assert out["fees"] == 1.5 and out["realized_pnl"] == 198.5

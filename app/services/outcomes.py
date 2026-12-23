@@ -82,6 +82,20 @@ def _legs_total(legs: list[Leg]) -> tuple[Decimal, Decimal] | None:
     return sum((c for c, _ in pairs), Decimal(0)), sum((p for _, p in pairs), Decimal(0))
 
 
+def _legs_fees(legs: list[Leg]) -> Decimal | None:
+    """그 조각들의 손익에 들어간 수수료(매수·매도, `_leg_pnl`과 같은 배분). 조각이 없으면 None."""
+    if not legs:
+        return None
+    return sum(
+        (
+            leg.buy.fee * leg.quantity / leg.buy.quantity
+            + leg.sell.fee * leg.quantity / leg.sell.quantity
+            for leg in legs
+        ),
+        Decimal(0),
+    )
+
+
 def _r(x: float | None) -> float | None:
     return None if x is None else round(x, 4)
 
@@ -140,6 +154,8 @@ def buy_outcome(
         "invested": _usd(sum((b.quantity * b.price + b.fee for b in buys), Decimal(0))),
         "closed_cost": _usd(cost),  # 이미 판 만큼의 원가
         "realized_pnl": _usd(pnl),
+        # realized_pnl에서 이미 뺀 수수료. 0이면 체결 기록에 수수료가 없어 손익이 수수료 전 금액이다
+        "fees": _usd(_legs_fees(legs)),
     }
 
 

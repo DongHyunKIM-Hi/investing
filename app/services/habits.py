@@ -133,6 +133,15 @@ def hold_profile(closed: Iterable[Case]) -> dict[str, Stats]:
     return {key: stats(members) for key, members in by_hold(closed).items()}
 
 
+def hold_record(closed: Iterable[Case], days: int) -> tuple[str, Stats]:
+    """days일 든 매매가 속하는 구간의 이름과, 그 구간에서 끝난 청산 매수의 성적.
+
+    한 건만 볼 때 쓴다. 보유 종목 여러 개를 돌 때는 `hold_profile`을 한 번 만들어 두고 찾는다.
+    """
+    bucket = hold_bucket(days)
+    return bucket.label, hold_profile(closed)[bucket.key]
+
+
 # ---- 매수 금액: 내 매매 안에서 상대적으로 작게/크게 들어간 것 ----
 
 SIZE_MIN_CASES = 8  # 이보다 적으면 사분위가 한두 건이라 나누지 않는다

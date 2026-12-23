@@ -20,6 +20,7 @@ from app.services.habits import (
     first_buy,
     hold_bucket,
     hold_profile,
+    hold_record,
     prior_return,
     walk_entries,
 )
@@ -187,6 +188,19 @@ def test_hold_profile_and_lookup():
     assert (bucket.label, bucket.phrase) == ("31일 넘게", "31일 넘게 든")
     assert profile[bucket.key].wins == 1
     assert profile[hold_bucket(1).key].n == 1
+
+
+def test_hold_record_gives_the_label_and_stats_for_held_days():
+    cases = [closed(1, 40, -0.3), closed(2, 90, -0.5), closed(3, 35, 0.2), closed(4, 2, 0.05)]
+    label, record = hold_record(cases, 41)
+    assert label == "31일 넘게"
+    assert (record.n, record.wins, record.median_return) == (3, 1, -0.3)
+    assert record == hold_profile(cases)["d31"]
+    label, record = hold_record(cases, 3)
+    assert (label, record.n, record.wins) == ("1~3일", 1, 1)
+    # 그 구간에서 끝난 매매가 없어도 구간 이름은 알려 준다
+    label, record = hold_record(cases, 7)
+    assert (label, record.n, record.win_rate) == ("4~10일", 0, None)
 
 
 # ---- 매수 금액 ----

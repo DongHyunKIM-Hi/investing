@@ -198,11 +198,16 @@ class Money:
     avg_gain: float | None  # 수익 1건 평균
     avg_loss: float | None  # 손실 1건 평균 (음수)
     payoff: float | None  # 손익비 = 수익 1건 평균 ÷ |손실 1건 평균|
-    breakeven_win_rate: float | None  # 이 손익비에서 손익 합계가 0이 되는 승률 = 1 / (1 + 손익비)
+    # 이 손익비에서 손익 합계가 0이 되는 승률 = 1 / (1 + 손익비).
+    # 수익·손실 어느 한쪽이 MIN_SAMPLES 미만이면 한두 건으로 단정하는 말이 돼서 None
+    breakeven_win_rate: float | None
     # 잃은 돈 중 가장 크게 잃은 1건의 비율. 손실이 MIN_SAMPLES 미만이면 뻔한 숫자라 None
     worst_share: float | None
     worst: list[Case]  # 가장 크게 잃은 순
     best: list[Case]  # 가장 크게 번 순
+    # 수수료가 0으로 기록된 매매 수 — 그 매매의 손익은 수수료 전 금액이다 (증권사 응답에 수수료가
+    # 없으면 0으로 저장된다). 수수료 키가 없는 결과가 섞여 있어 알 수 없으면 None
+    fee_free: int | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +286,8 @@ def money(closed: Sequence[Case], top: int = MONEY_TOP) -> Money | None:
     avg_gain = gains / len(won) if won else None
     avg_loss = losses / len(lost) if lost else None
     payoff = avg_gain / abs(avg_loss) if avg_gain is not None and avg_loss else None
+    enough = min(len(won), len(lost)) >= MIN_SAMPLES
+    fees = [c.fees for c in priced]
     return Money(
         n=len(priced),
         win_rate=stats(priced).win_rate,
@@ -292,10 +299,11 @@ def money(closed: Sequence[Case], top: int = MONEY_TOP) -> Money | None:
         avg_gain=avg_gain,
         avg_loss=avg_loss,
         payoff=payoff,
-        breakeven_win_rate=1 / (1 + payoff) if payoff is not None else None,
+        breakeven_win_rate=1 / (1 + payoff) if payoff is not None and enough else None,
         worst_share=(lost[0].pnl or 0.0) / losses if len(lost) >= MIN_SAMPLES and losses else None,
         worst=lost[:top],
         best=won[::-1][:top],
+        fee_free=None if None in fees else sum(1 for fee in fees if fee == 0),
     )
 
 
@@ -314,9 +322,20 @@ def _money_groups(
     return found
 
 
-def _as_patterns(groups: Iterable[MoneyGroup], phrases: dict[str, str]) -> list[Pattern]:
-    """습관 묶음을 '반복되는 실수' 후보로. 문장에는 표의 줄 이름 대신 풀어 쓴 말을 쓴다."""
-    return [Pattern(g.kind, g.key, phrases[g.key], g.stats) for g in groups]
+def _as_patterns(
+    groups: Iterable[MoneyGroup], phrases: dict[str, str], total: int
+) -> list[Pattern]:
+    """습관 묶음을 '반복되는 실수' 후보로. 문장에는 표의 줄 이름 대신 풀어 쓴 말을 쓴다.
+
+    total: 청산된 매수 전체 건수. 표에는 그대로 두되 후보에서는 두 가지를 뺀다.
+    - 매매 전부가 든 묶음: 비교할 다른 묶음이 없어 전체 성적(화면 맨 위)을 다시 말할 뿐이다
+    - '새로 진입': 모든 포지션이 그렇게 시작한다. 고를 수 있는 습관(물타기·불타기)이 아니다
+    """
+    return [
+        Pattern(g.kind, g.key, phrases[g.key], g.stats)
+        for g in groups
+        if g.stats.n < total and not (g.kind == "entry" and g.key == habits.NEW)
+    ]
 
 
 def early_exits(closed: Sequence[Case], top: int = EARLY_EXITS_TOP) -> EarlyExits:
@@ -415,8 +434,8 @@ def build_report(
     by_entry = _money_groups("entry", habits.ENTRY_LABELS.items(), entered)
     by_size = _money_groups("size", habits.SIZE_LABELS.items(), habits.by_size(closed))
     habit_patterns = [
-        *_as_patterns(by_hold, {b.key: b.phrase for b in habits.HOLD_BUCKETS}),
-        *_as_patterns(by_entry, habits.ENTRY_PHRASES),
+        *_as_patterns(by_hold, {b.key: b.phrase for b in habits.HOLD_BUCKETS}, len(closed)),
+        *_as_patterns(by_entry, habits.ENTRY_PHRASES, len(closed)),
     ]
 
     return Report(

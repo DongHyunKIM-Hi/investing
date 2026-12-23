@@ -120,7 +120,11 @@
 {% if r.money %}
 {% set m = r.money %}
 <h3>돈으로 본 성적</h3>
-<p class="muted"><small>승률은 '몇 번 이겼나', 여기는 '얼마를 벌고 잃었나'예요. 청산된 매수의 실제 체결가·수수료 기준 실현 손익(달러)이에요.{% if m.n < o.n %}
+{# 수수료: 증권사 응답에 수수료가 없으면 체결에 0으로 저장된다. 그 매매의 손익은 수수료 전 금액이라 그대로 밝힌다 #}
+<p class="muted"><small>승률은 '몇 번 이겼나', 여기는 '얼마를 벌고 잃었나'예요. 청산된 매수의 실제 체결가 기준 실현 손익(달러)이에요.
+  {% if m.fee_free is not none %}{% if m.fee_free == m.n %}이 매매들은 체결 기록에 수수료가 0으로 들어 있어, 수수료는 빠진 금액이에요.
+  {% elif m.fee_free %}{{ m.n }}건 중 {{ m.fee_free }}건은 체결 기록에 수수료가 0으로 들어 있어, 그 매매는 수수료가 빠진 금액이에요.
+  {% else %}기록된 수수료를 뺀 금액이에요.{% endif %}{% endif %}{% if m.n < o.n %}
   청산된 매수 {{ o.n }}건 중 금액이 기록된 {{ m.n }}건만 셌어요. 매매 기록의 '시세·결과 재계산'을 누르면 나머지도 채워져요.{% endif %}</small></p>
 <article>
   <div class="metrics">
@@ -129,12 +133,18 @@
     <div><small>잃은 돈 (손실 {{ m.losers }}건)</small><strong class="{{ m.losses|tone }}">{{ m.losses|usd }}</strong></div>
     <div><small>수익 1건 평균</small><strong class="{{ m.avg_gain|tone }}">{{ m.avg_gain|usd }}</strong></div>
     <div><small>손실 1건 평균</small><strong class="{{ m.avg_loss|tone }}">{{ m.avg_loss|usd }}</strong></div>
-    <div><small>손익비</small><strong>{{ "%.2f"|format(m.payoff) if m.payoff is not none else "–" }}</strong></div>
+    {# 본전 승률은 수익·손실 매매가 각각 MIN_SAMPLES건은 있어야 계산된다 (report.money) #}
+    {% set few = m.payoff is not none and m.breakeven_win_rate is none %}
+    <div><small>손익비{% if few %} · 표본 적음{% endif %}</small><strong>{{ "%.2f"|format(m.payoff) if m.payoff is not none else "–" }}</strong></div>
   </div>
+  {% if few %}
+  <p class="muted" style="margin:.8rem 0 0"><small>수익 {{ m.winners }}건 · 손실 {{ m.losers }}건뿐이라 표본이 적어요.
+    각각 {{ MIN_SAMPLES }}건이 되면 이 손익비를 실제 승률과 견줘서 보여 줘요.</small></p>
+  {% endif %}
   {% if m.breakeven_win_rate is not none and m.win_rate is not none %}
   <p style="margin:.8rem 0 0">수익 1건에 평균 {{ m.avg_gain|usd }}, 손실 1건에 평균 {{ m.avg_loss|usd }}였어요.
     이 손익비({{ "%.2f"|format(m.payoff) }})에서 손익이 0이 되는 승률은 <strong>{{ "%.0f%%"|format(m.breakeven_win_rate * 100) }}</strong>,
-    내 실제 승률은 <strong>{{ "%.0f%%"|format(m.win_rate * 100) }}</strong>예요.</p>
+    {{ "봇의" if book == "screen" else "내" }} 실제 승률은 <strong>{{ "%.0f%%"|format(m.win_rate * 100) }}</strong>예요.</p>
   {% endif %}
   {% if m.worst_share is not none %}
   <p style="margin:.4rem 0 0"><small>잃은 돈의 <strong>{{ "%.0f%%"|format(m.worst_share * 100) }}</strong>는 가장 크게 잃은 1건({{ m.worst[0].ticker }}, {{ m.worst[0].decided_on }} 매수)에서 나왔어요.</small></p>
@@ -145,7 +155,7 @@
 {{ money_table("진입 방식별", r.by_entry, "진입 방식이 아직 계산되지 않았어요. 매매 기록의 '시세·결과 재계산'을 누르면 채워져요.",
    note="살 때 그 종목을 이미 들고 있었는지로 나눴어요. 들고 있던 평단보다 싸게 더 샀으면 물타기, 평단 이상에서 더 샀으면 불타기예요. 같은 날 나눠 산 건 첫 체결로 봐요.") }}
 {{ money_table("매수 금액별", r.by_size, "금액이 기록된 청산 매수가 8건은 있어야 나눠 볼 수 있어요.",
-   note="내 청산 매수 안에서 매수 금액(수수료 포함)이 작은 25%, 큰 25%, 그 사이로 나눴어요.") }}
+   note=("봇의" if book == "screen" else "내") ~ " 청산 매수 안에서 매수 금액" ~ ("" if m.fee_free == m.n else "(수수료 포함)") ~ "이 작은 25%, 큰 25%, 그 사이로 나눴어요.") }}
 {% if m.worst %}{{ money_trades("가장 크게 잃은 매매", m.worst) }}{% endif %}
 {% if m.best %}{{ money_trades("가장 크게 번 매매", m.best) }}{% endif %}
 {% endif %}

@@ -48,12 +48,16 @@ def _pct(v: float) -> str:
     return f"{v * 100:+.1f}%"
 
 
-def habit_alert(held: int, ret: float | None, profile: Mapping[str, Stats]) -> Alert | None:
+def habit_alert(
+    held: int, ret: float | None, profile: Mapping[str, Stats], whose: str = "내"
+) -> Alert | None:
     """손실 중인 종목을 이만큼 들고 있었을 때 과거 내 매수는 어떻게 끝났나 (사실만, 권유 없음).
 
     표본이 MIN_SAMPLES 이상이고 그 구간의 승률이 절반에 못 미칠 때만 알린다.
+    whose: 누구의 전적인가. 봇 장부를 볼 때는 '봇' (내 매수라고 하면 사실이 아니다).
     """
-    if ret is None or ret >= 0:
+    # 화면에 찍히는 값(소수 한 자리 %)으로 따진다: -0.03%는 "-0.0%"로 보여 손실이라 하기 어렵다
+    if ret is None or round(ret * 100, 1) >= 0:
         return None
     bucket = hold_bucket(held)
     s = profile.get(bucket.key)
@@ -63,7 +67,7 @@ def habit_alert(held: int, ret: float | None, profile: Mapping[str, Stats]) -> A
     typical = f", 보통 {_pct(s.median_return)}" if s.median_return is not None else ""
     return Alert(
         "mid",
-        f"{now} 지금 {_pct(ret)}예요. 과거에 {bucket.phrase} 내 매수 {s.n}건 중 "
+        f"{now} 지금 {_pct(ret)}예요. 과거에 {bucket.phrase} {whose} 매수 {s.n}건 중 "
         f"수익으로 끝난 건 {s.wins}건({s.win_rate * 100:.0f}%){typical}였어요.",
     )
 
@@ -78,8 +82,10 @@ def check_position(
     plan: dict[str, Any] | None,
     today: date,
     hold_profile: Mapping[str, Stats] | None = None,
+    whose: str = "내",
 ) -> Watch:
-    """hold_profile: 보유 기간 구간별 과거 매수 성적 (`habits.hold_profile`). 없으면 계획만 본다."""
+    """hold_profile: 보유 기간 구간별 과거 매수 성적 (`habits.hold_profile`). 없으면 계획만 본다.
+    whose: 그 성적이 누구의 것인가 (습관 알림 문구에만 쓴다. 봇 장부면 '봇')."""
     alerts: list[Alert] = []
     held = (today - opened_on).days
     ret = last_close / avg_cost - 1 if last_close and avg_cost else None
@@ -157,7 +163,7 @@ def check_position(
             Alert("high", f"평가 손실 {_pct(ret)}. 어디까지 버틸지 정하지 않으면 물리기 쉬워요.")
         )
     # 계획 알림 뒤에 붙인다: 기존 알림의 순서·수준은 그대로
-    if hold_profile is not None and (habit := habit_alert(held, ret, hold_profile)):
+    if hold_profile is not None and (habit := habit_alert(held, ret, hold_profile, whose)):
         alerts.append(habit)
 
     return Watch(
