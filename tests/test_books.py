@@ -342,3 +342,73 @@ def test_paper_trades_stay_out_of_real_fifo(db_session: Session):
     pairs = {(m.buy_fill_id, m.sell_fill_id) for m in db_session.scalars(select(LotMatch))}
     assert pairs == {(real_buy.id, real_sell.id), (paper_buy.id, paper_sell.id)}
     assert db_session.scalar(select(Decision.id).where(Decision.book == PAPER).limit(1))
+
+
+# ── 야수의 심장: 실제 단타 전적 · 빠른 기록 ──
+
+
+@pytest.fixture
+def quick(
+    db_client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> TestClient:
+    monkeypatch.setattr("app.routers.consult.PriceService", svc)
+    for i in range(4):  # 가져온 실제 매매: 단타 표시 없이 당일 청산
+        won = closed(i != 0, ago(30 + i)) | {"holding_days": 0}
+        add(db_session, MINE, ago(30 + i), ticker="SOXL", outcome=won)
+    add(
+        db_session,
+        MINE,
+        ago(90),
+        ticker="SOXL",
+        outcome=closed(False, ago(40)) | {"holding_days": 50},
+    )
+    login(db_client)
+    return db_client
+
+
+def test_quick_day_trade_record_judges_against_real_short_holds(
+    quick: TestClient, db_session: Session
+):
+    form = {
+        "ticker": "soxl",
+        "target_price": "140",
+        "stop_price": "120",
+        "reason_text": "급락 반등",
+    }
+    page = quick.post("/consult/beast", data=form, follow_redirects=False)
+    assert page.status_code == 303
+    d = db_session.scalars(select(Decision).where(Decision.source == "consult")).one()
+    assert page.headers["location"] == f"/consult/{d.id}"
+    assert (d.ticker, d.horizon_days, d.target_price, d.stop_price) == ("SOXL", 1, 140, 120)
+    detail = d.verdict_detail or {}
+    assert (d.context or {})["mode"] == "beast" and d.book == MINE and d.reason_text == "급락 반등"
+    assert d.verdict is not None and detail["history_size"] == 4  # 50일 든 매매는 뺀다
+    assert d.reason_tags == ["dip_buy"]  # 적은 글에서 추정
+    assert "3일 안에 판 매매" in quick.get(f"/consult/{d.id}").text
+
+
+def test_quick_record_refuses_without_a_full_plan(quick: TestClient, db_session: Session):
+    for bad in ({"stop_price": ""}, {"stop_price": "150"}, {"horizon_days": "5"}, {"ticker": "!!"}):
+        form = {"ticker": "SOXL", "target_price": "140", "stop_price": "120"} | bad
+        page = quick.post("/consult/beast", data=form, follow_redirects=False)
+        assert page.status_code == 200 and 'class="flag high"' in page.text
+    assert db_session.scalars(select(Decision).where(Decision.source == "consult")).all() == []
+
+
+def test_days_fills_attach_to_the_quick_record(quick: TestClient, db_session: Session):
+    """그날 여러 번 산 체결이 가져오기에서 모두 그 단타 기록에 붙는다 (실행/보류를 안 눌렀어도)."""
+    quick.post(
+        "/consult/beast", data={"ticker": "SOXL", "target_price": "140", "stop_price": "120"}
+    )
+    d = db_session.scalars(select(Decision).where(Decision.source == "consult")).one()
+    buys = [
+        ParsedFill(
+            "SOXL", "buy", TODAY, i, Decimal(130 + i), Decimal(10), Decimal(0), f"meritz:b{i}"
+        )
+        for i in range(3)
+    ]
+    sell = ParsedFill("SOXL", "sell", TODAY, 9, Decimal(135), Decimal(30), Decimal(0), "meritz:s")
+    import_fills(db_session, [*buys, sell])
+    db_session.refresh(d)
+    assert sorted(f.dedup_key for f in d.fills) == ["meritz:b0", "meritz:b1", "meritz:b2"]
+    assert d.user_action == "executed"

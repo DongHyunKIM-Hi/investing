@@ -67,3 +67,19 @@ def test_sort_urgent_first_then_worst_return():
     # 급한 둘(A·C) 중에서는 손실이 큰 C가 먼저
     order = [w.ticker for w in sort_watches([fine, noplan_ok, noplan_loss, breached])]
     assert order == ["C", "A", "D", "B"]
+
+
+def test_day_trade_held_past_its_plan_is_urgent():
+    """단타가 장투로 바뀌는 순간을 가장 먼저 띄운다. 주말은 넘긴 것으로 세지 않는다."""
+    plan = {**PLAN, "horizon_days": 1, "mode": "beast", "decided_on": "2026-10-23"}  # 금요일
+    monday = check_position(
+        "SOXL", 10, 50.0, date(2026, 10, 23), 50.0, None, plan, date(2026, 10, 26)
+    )
+    assert "단타" not in texts(monday) and "보유 기간" not in texts(monday)
+    late = check_position("SOXL", 10, 50.0, date(2026, 10, 23), 50.0, None, plan, TODAY)
+    assert levels(late) == ["high"] and "1일 단타로 들어갔는데 2거래일을 더" in texts(late)
+    assert late.urgency == 0
+    normal = check_position(
+        "SOXL", 10, 50.0, date(2026, 10, 23), 50.0, None, {**plan, "mode": None}, TODAY
+    )
+    assert levels(normal) == ["mid"] and "보유 기간 1일을 넘겼어요" in texts(normal)

@@ -3,7 +3,15 @@
 from datetime import date
 
 from app.models import Decision
-from app.services.beast import BEAST, MODE_KEY, is_beast, plan_error, same_mode
+from app.services.beast import (
+    BEAST,
+    MODE_KEY,
+    is_beast,
+    is_short_hold,
+    overstay_days,
+    plan_error,
+    same_mode,
+)
 from app.services.consult import resume_consult
 from app.services.engine.case import Case
 from app.services.llm.consult import situation_text
@@ -44,6 +52,32 @@ def test_same_mode_separates_day_trades():
     normals = [case(3), case(4), case(5)]
     assert same_mode(case(9, beast=True), beasts + normals) == beasts
     assert same_mode(case(9), beasts + normals) == normals
+
+
+def test_beast_compares_with_real_short_holds_too():
+    """단타 표시가 없는 실제 매매라도 3일 안에 청산했으면 단타 전적이다."""
+    day = date(2026, 6, 2)
+    same_day = case(1, win=True, closed_on=day, holding_days=0)
+    weekend = case(2, win=False, closed_on=day, holding_days=3)
+    swing = case(3, win=True, closed_on=day, holding_days=4)
+    still_open = case(4, holding_days=1)
+    flagged_long = case(5, beast=True, win=False, closed_on=day, holding_days=40)
+    sold = case(6, side="sell", win=True, closed_on=day, holding_days=1)
+    history = [same_day, weekend, swing, still_open, flagged_long, sold]
+    assert [is_short_hold(c) for c in history] == [True, True, False, False, False, False]
+    assert same_mode(case(9, beast=True), history) == [same_day, weekend, flagged_long]
+    # 일반 상담은 그대로: 단타 표시가 붙은 것만 빠진다
+    assert same_mode(case(9), history) == [same_day, weekend, swing, still_open, sold]
+
+
+def test_overstay_counts_weekdays_only():
+    fri = date(2026, 12, 18)
+    assert overstay_days(1, fri, fri) == 0
+    assert overstay_days(1, fri, date(2026, 12, 20)) == 0  # 일요일 — 아직 팔 기회가 없었다
+    assert overstay_days(1, fri, date(2026, 12, 21)) == 0  # 월요일이 1거래일째
+    assert overstay_days(1, fri, date(2026, 12, 22)) == 1
+    assert overstay_days(2, fri, date(2026, 12, 25)) == 3
+    assert overstay_days(None, fri, date(2026, 12, 25)) == 0
 
 
 def test_resume_keeps_beast_mode():

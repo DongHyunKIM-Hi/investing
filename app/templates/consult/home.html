@@ -28,13 +28,26 @@
     <label><input type="radio" name="side" value="sell" {% if side == "sell" %}checked{% endif %}> 팔려고 해요</label>
   </fieldset>
   <label class="beast-opt"><input type="checkbox" name="mode" value="beast">
-    🦁 야수의 심장 <small class="muted">매수 전용 하이리스크 1~2일 단타 — 목표가·손절가·기간 없이는 판정 안 함, 단타 전적끼리만 비교</small></label>
+    🦁 야수의 심장 <small class="muted">매수 전용 하이리스크 1~2일 단타 — 목표가·손절가·기간 없이는 판정 안 함, 내 단타 전적(3일 안에 판 매매 포함)과만 비교</small></label>
   <fieldset role="group">
     <input name="ticker" value="{{ ticker }}" placeholder="티커 (예: IONQ)" autocomplete="off" required autofocus style="text-transform:uppercase">
     <button type="submit">상담 시작</button>
   </fieldset>
   {% if error %}<small class="flag high">{{ error }}</small>{% endif %}
 </form>
+<details class="beast-quick">
+  <summary>🦁 <strong>오늘의 단타 빠른 기록</strong> <small class="muted">· 그날 첫 매수 전에 한 번만. 여러 번 사고팔아도 그날 매수 체결이 모두 이 기록에 붙어요.</small></summary>
+  <form method="post" action="/consult/beast">
+    <div class="grid">
+      <label>티커<input name="ticker" placeholder="예: SOXL" autocomplete="off" required style="text-transform:uppercase"></label>
+      <label>목표가 ($)<input name="target_price" inputmode="decimal" required></label>
+      <label>손절가 ($)<input name="stop_price" inputmode="decimal" required></label>
+      <label>기간<select name="horizon_days">{% for n in range(1, beast_max_days + 1) %}<option value="{{ n }}">{{ n }}거래일</option>{% endfor %}</select></label>
+    </div>
+    <label>왜 하나요? <small class="muted">(한 줄, 비워도 돼요)</small><input name="reason_text" maxlength="300" placeholder="예: 어제 급락해서 반등 노림"></label>
+    <button type="submit">기록하고 판정 보기</button>
+  </form>
+</details>
 {% if held %}
 <div class="held"><small class="muted">보유 중인 종목 매도 상담:</small>
   {% for t, qty in held %}

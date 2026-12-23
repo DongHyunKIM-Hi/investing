@@ -37,7 +37,7 @@ Every step feeds the next: the more you consult, the more precisely the app can 
 
 ### 🦁 Beast-Heart mode (high-risk day trades)
 **You flip a switch** when entering a high-risk 1–2 day trade.
-**The app refuses to judge** until target price, stop-loss, *and* horizon (1–2 days) are all written down as numbers — chat and form alike — and compares the trade **only against your past day trades**, never mixing them with swing-trade statistics. It still never picks tickers for you; outcomes settle in days, so this sample grows fast.
+**The app refuses to judge** until target price, stop-loss, *and* horizon (1–2 days) are all written down as numbers — chat and form alike — and compares the trade **only against your own day trades** — those recorded in this mode plus real trades you closed within 3 days — never mixing them with swing-trade statistics. A **quick record** on the home screen takes one entry before the day's first buy; every buy fill imported for that day attaches to it. When a day trade outlives its plan and turns into a long hold, the positions screen puts it at the top. It still never picks tickers for you; outcomes settle in days, so this sample grows fast.
 
 ### 📊 Consult scorecard
 **You keep trading** (or holding back).

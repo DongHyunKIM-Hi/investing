@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from app.services.beast import BEAST, overstay_days
+
 STOP_NEAR = 0.03  # 손절가 위 3% 안이면 '근접'
 TARGET_NEAR = 0.03  # 목표가 아래 3% 안이면 '근접'
 
@@ -100,7 +102,21 @@ def check_position(
             if plan.get("decided_on")
             else held
         )
-        if horizon is not None and since_plan > horizon:
+        over = (
+            overstay_days(horizon, date.fromisoformat(plan["decided_on"]), today)
+            if plan.get("mode") == BEAST and plan.get("decided_on")
+            else 0
+        )
+        if over:
+            # 단타가 장투로 바뀌는 것 — 주말은 빼고 센다 (금요일에 산 1일 단타는 월요일까지)
+            alerts.append(
+                Alert(
+                    "high",
+                    f"🦁 {horizon}일 단타로 들어갔는데 {over}거래일을 더 들고 있어요. "
+                    "지금 팔거나, 단타가 아니라면 목표가·손절가를 새로 정하세요.",
+                )
+            )
+        elif plan.get("mode") != BEAST and horizon is not None and since_plan > horizon:
             alerts.append(
                 Alert(
                     "mid",
