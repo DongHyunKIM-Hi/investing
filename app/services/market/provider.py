@@ -41,14 +41,14 @@ def _eastern() -> tzinfo:
         return EST
 
 
-def settled_through(now: datetime | None = None) -> date:
+def settled_through(now: datetime | None = None, after: clock_time = SETTLE_AFTER) -> date:
     """일봉 종가가 확정된 마지막 날 (미국 동부 기준 — 서버가 어느 시간대에 있든 같다).
 
     장중에 yfinance는 그날 바를 '지금 가격'으로 준다. 이걸 캐시에 넣으면 그날 종가로 굳는다
     (2026-12-09 실측: 장중 SPY 바의 거래량이 평소의 1/3).
     """
     et = (now or datetime.now(UTC)).astimezone(_eastern())
-    return et.date() if et.time() >= SETTLE_AFTER else et.date() - timedelta(days=1)
+    return et.date() if et.time() >= after else et.date() - timedelta(days=1)
 
 
 RETRIES = 3
