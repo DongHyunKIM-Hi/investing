@@ -3,6 +3,7 @@
 휴장일은 표가 아니라 규칙으로 계산한다 (NYSE Rule 7.2) — 해가 바뀌어도 고칠 것이 없다.
 규칙에 없는 임시 휴장(국가 추모일 등)만 SPECIAL_CLOSURES에 손으로 더한다.
 조기 폐장일(오후 1시 마감)은 거래일로 센다.
+날짜를 받는 함수에 시각(datetime)을 넘기면 TypeError — 시각은 session_date로 거래일부터 구한다.
 """
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -88,8 +89,19 @@ def holidays(year: int) -> frozenset[date]:
     return frozenset(closed)
 
 
+def _date_only(d: date) -> None:
+    """날짜 자리에 시각(datetime)이 오면 막는다.
+
+    datetime은 date의 하위 클래스라 타입 검사를 통과하지만 date와 같다고 나오지 않는다 —
+    그대로 두면 휴장일을 못 찾아 성탄절이 거래일로 나온다. pandas Timestamp도 datetime이다.
+    """
+    if isinstance(d, datetime):
+        raise TypeError(f"날짜 자리에 시각이 왔다: {d!r} — session_date로 거래일부터 구할 것")
+
+
 def is_trading_day(d: date) -> bool:
     """NYSE가 여는 날인가: 평일이고 휴장일이 아니다 (조기 폐장일도 거래일)."""
+    _date_only(d)
     return d.weekday() < SAT and d not in holidays(d.year)
 
 
@@ -102,5 +114,8 @@ def next_trading_day(d: date) -> date:
 
 def trading_days_between(start: date, end: date) -> int:
     """start 다음 날부터 end까지의 거래일 수 (start는 안 세고 end는 센다). end가 같거나 앞이면 0."""
+    # 간격이 하루가 안 되면 is_trading_day를 거치지 않는다 — 시각은 여기서 막는다
+    _date_only(start)
+    _date_only(end)
     days = (end - start).days
     return sum(1 for i in range(1, days + 1) if is_trading_day(start + timedelta(days=i)))

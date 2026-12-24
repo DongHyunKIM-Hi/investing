@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta, timezone
 from datetime import time as clock_time
 
+import pandas as pd
 import pytest
 
 from app.services.market import calendar as mod
@@ -138,6 +139,27 @@ def test_is_trading_day() -> None:
     assert not is_trading_day(date(2025, 1, 9))  # 국가 추모일
     # 조기 폐장일(오후 1시 마감)은 거래일: 추수감사절 다음 날, 성탄절 전날
     assert is_trading_day(date(2026, 11, 27)) and is_trading_day(date(2026, 12, 24))
+
+
+def test_date_functions_reject_a_datetime() -> None:
+    # datetime은 date의 하위 클래스라 타입 검사를 통과하지만 date와 같다고 나오지 않는다.
+    # 막지 않으면 휴장일을 못 찾아 성탄절이 거래일로 나온다 (pandas Timestamp도 datetime이다)
+    for christmas in (datetime(2026, 12, 25), utc(2026, 12, 25), pd.Timestamp("2026-12-25")):
+        with pytest.raises(TypeError, match="session_date"):
+            is_trading_day(christmas)
+        with pytest.raises(TypeError, match="session_date"):
+            next_trading_day(christmas)
+    # 막기 전엔 성탄절까지 세어 1이 아니라 2가 나왔다
+    with pytest.raises(TypeError, match="session_date"):
+        trading_days_between(datetime(2026, 12, 24), datetime(2026, 12, 28))
+    # 하루가 안 되는 간격은 is_trading_day까지 가지 않는다 (날짜로는 1, 시각으로는 0)
+    with pytest.raises(TypeError, match="session_date"):
+        trading_days_between(datetime(2026, 12, 22, 23, 0), datetime(2026, 12, 23, 22, 0))
+    # 한쪽만 시각이어도 같은 안내가 나온다
+    with pytest.raises(TypeError, match="session_date"):
+        trading_days_between(date(2026, 12, 24), datetime(2026, 12, 28))
+    with pytest.raises(TypeError, match="session_date"):
+        trading_days_between(datetime(2026, 12, 24), date(2026, 12, 28))
 
 
 def test_next_trading_day_skips_weekends_and_closures() -> None:
